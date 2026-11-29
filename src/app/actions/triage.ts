@@ -7,6 +7,7 @@ import { upsertOverlay } from "@/lib/data/overlay";
 import { loadOneCandidate, loadPoolRoster } from "@/lib/triage/load";
 import { getWorkingFile, upsertWorkingFile } from "@/lib/triage/store";
 import { getJobRubric, upsertJobRubric } from "@/lib/rubric/store";
+import { getJobByShortcode } from "@/lib/jobs/service";
 import { renderWorkingFile, renderCandidateMaterials } from "@/lib/triage/working-file";
 import { gradeCandidate } from "@/lib/triage/grade";
 import { prepareGradingInputs, describeMissing } from "@/lib/triage/readiness";
@@ -848,6 +849,9 @@ export async function moveCandidateToStage(input: {
     return { ok: false, error: "Use Disqualify for Workable disposition" };
   }
   if (!hasWorkable()) return { ok: false, error: "Workable not configured", workable: "skipped" };
+  const job = await getJobByShortcode(input.jobShortcode);
+  if (!job) return { ok: false, error: "Unknown job" };
+  const jobShortcode = job.shortcode;
 
   try {
     const { enqueueWorkableWrite } = await import("@/lib/workable/write-queue");
@@ -861,9 +865,9 @@ export async function moveCandidateToStage(input: {
       }
       await addCandidateNote(input.candidateId, `Moved to ${target} via RDIRecruit`);
       if (hasSupabase()) {
-        const updated = await getCandidate(input.jobShortcode, input.candidateId);
+        const updated = await getCandidate(jobShortcode, input.candidateId);
         const { upsertCandidateFromWorkable } = await import("@/lib/sync/workable-sync");
-        await upsertCandidateFromWorkable(updated, input.jobShortcode, { analyze: false });
+        await upsertCandidateFromWorkable(updated, jobShortcode, { analyze: false });
       }
     });
     revalidatePath("/");
@@ -884,14 +888,16 @@ export async function sendCandidateToScreen(input: {
 }): Promise<{ ok: boolean; stage?: string; error?: string; workable?: "moved" | "skipped" | "failed" }> {
   await requireAuth();
   if (!hasWorkable()) return { ok: false, error: "Workable not configured", workable: "skipped" };
+  const job = await getJobByShortcode(input.jobShortcode);
+  if (!job) return { ok: false, error: "Unknown job" };
   try {
     const { listStages } = await import("@/lib/workable/client");
     const { buildStageColumns, phoneScreenSlug } = await import("@/lib/triage/stages");
-    const stages = await listStages(input.jobShortcode);
+    const stages = await listStages(job.shortcode);
     const slug = phoneScreenSlug(buildStageColumns(stages));
     if (!slug) return { ok: false, error: "No screen stage on this job" };
     return moveCandidateToStage({
-      jobShortcode: input.jobShortcode,
+      jobShortcode: job.shortcode,
       candidateId: input.candidateId,
       targetStage: slug,
     });
