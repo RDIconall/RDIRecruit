@@ -45,7 +45,10 @@ export function buildLifeNarrative(input: {
   let previousEnd: Date | null = null;
   for (const role of roles) {
     const start = role.start ? new Date(role.start) : null;
-    const end = role.end && !role.current ? new Date(role.end) : new Date();
+    const today = new Date();
+    const recordedEnd = role.end && !role.current ? new Date(role.end) : today;
+    // An end date after today is applicant-entered; it must not hide the next gap.
+    const end = recordedEnd > today ? today : recordedEnd;
 
     if (start && previousEnd) {
       const gapMonths = monthDiff(previousEnd, start);

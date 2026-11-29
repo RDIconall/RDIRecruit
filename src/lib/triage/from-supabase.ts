@@ -367,13 +367,17 @@ function tenureFromSpan(span: string): string {
   const b = Number(years[years.length - 1]);
   if (!a || !b || b < a) return "—";
   const months = span.match(/\d{4}-(\d{2})/g);
-  let yrs = b - a;
+  let m1 = 6;
+  let m2 = 6;
   if (months && months.length >= 2) {
-    const m1 = Number(span.match(/\d{4}-(\d{2})/)?.[1] ?? 1);
+    m1 = Number(span.match(/\d{4}-(\d{2})/)?.[1] ?? 1);
     const lastMonthMatch = [...span.matchAll(/\d{4}-(\d{2})/g)].pop();
-    const m2 = Number(lastMonthMatch?.[1] ?? 1);
-    yrs = (b * 12 + m2 - (a * 12 + m1)) / 12;
+    m2 = Number(lastMonthMatch?.[1] ?? 1);
   }
+  // A recorded end after today is applicant-entered; measure only through today.
+  const now = new Date();
+  const endIndex = Math.min(b * 12 + m2, now.getFullYear() * 12 + now.getMonth() + 1);
+  const yrs = (endIndex - (a * 12 + m1)) / 12;
   if (yrs <= 0) return "—";
   return `${yrs.toFixed(1)} yrs`;
 }

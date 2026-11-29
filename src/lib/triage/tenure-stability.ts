@@ -101,15 +101,18 @@ function isCurrent(role: TenureRole): boolean {
   return !end || /present|current|now|ongoing/i.test(end);
 }
 
-/** Tenure in whole months for one role, or null if dates insufficient. */
+/**
+ * Tenure in whole months for one role, or null if dates insufficient.
+ * Applicant-entered end dates after `now` are measured only through `now`.
+ */
 export function roleTenureMonths(role: TenureRole, now = new Date()): number | null {
   const start = parseResumeDate(role.start ?? undefined);
   if (!start) return null;
-  const end = isCurrent(role)
-    ? { y: now.getFullYear(), m: now.getMonth() }
-    : parseResumeDate(role.end ?? undefined);
+  const today = { y: now.getFullYear(), m: now.getMonth() };
+  const end = isCurrent(role) ? today : parseResumeDate(role.end ?? undefined);
   if (!end) return null;
-  return monthsBetween(start, end);
+  const isFuture = end.y > today.y || (end.y === today.y && end.m > today.m);
+  return monthsBetween(start, isFuture ? today : end);
 }
 
 /**
