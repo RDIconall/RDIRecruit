@@ -3,7 +3,17 @@
  * Soft LLM "tenure" category scores are not enough — short stints must gate triage.
  */
 
+import {
+  compareYearMonth,
+  currentYearMonth,
+  monthsBetween,
+  parseResumeDate,
+  resolveChronology,
+  type YearMonth,
+} from "../resume/chronology";
 import type { Decision } from "./types";
+
+export { parseResumeDate };
 
 export type TenureRole = {
   title?: string | null;
@@ -33,66 +43,9 @@ export type TenureStability = {
 export const SHORT_TENURE_MONTHS = 18;
 export const LONG_ANCHOR_MONTHS = 36;
 
-const MONTHS: Record<string, number> = {
-  jan: 0,
-  january: 0,
-  feb: 1,
-  february: 1,
-  mar: 2,
-  march: 2,
-  apr: 3,
-  april: 3,
-  may: 4,
-  jun: 5,
-  june: 5,
-  jul: 6,
-  july: 6,
-  aug: 7,
-  august: 7,
-  sep: 8,
-  sept: 8,
-  september: 8,
-  oct: 9,
-  october: 9,
-  nov: 10,
-  november: 10,
-  dec: 11,
-  december: 11,
-};
-
-/** Parse a loose résumé date into year+month. Returns null if unparseable. */
-export function parseResumeDate(value: string | null | undefined): { y: number; m: number } | null {
-  if (!value) return null;
-  const t = value.trim();
-  if (!t || /present|current|now|ongoing/i.test(t)) return null;
-
-  const iso = t.match(/\b((?:19|20)\d{2})[-/.](\d{1,2})\b/);
-  if (iso) {
-    const y = Number(iso[1]);
-    const m = Math.max(0, Math.min(11, Number(iso[2]) - 1));
-    return { y, m };
-  }
-
-  const my = t.match(/\b([A-Za-z]{3,9})\.?\s+((?:19|20)\d{2})\b/);
-  if (my) {
-    const mi = MONTHS[my[1].toLowerCase()];
-    if (mi != null) return { y: Number(my[2]), m: mi };
-  }
-
-  const ym = t.match(/\b((?:19|20)\d{2})\s+([A-Za-z]{3,9})\.?\b/);
-  if (ym) {
-    const mi = MONTHS[ym[2].toLowerCase()];
-    if (mi != null) return { y: Number(ym[1]), m: mi };
-  }
-
-  const yOnly = t.match(/\b((?:19|20)\d{2})\b/);
-  if (yOnly) return { y: Number(yOnly[1]), m: 5 };
-
-  return null;
-}
-
-function monthsBetween(start: { y: number; m: number }, end: { y: number; m: number }): number {
-  return Math.max(0, (end.y - start.y) * 12 + (end.m - start.m));
+/** Whole months between two year-months, floored at zero. */
+function tenureMonths(start: YearMonth, end: YearMonth): number {
+  return Math.max(0, monthsBetween(start, end));
 }
 
 function isCurrent(role: TenureRole): boolean {
@@ -101,15 +54,14 @@ function isCurrent(role: TenureRole): boolean {
   return !end || /present|current|now|ongoing/i.test(end);
 }
 
-/** Tenure in whole months for one role, or null if dates insufficient. */
+/** Tenure in whole months for one role, or null if dates insufficient. Never counts past today. */
 export function roleTenureMonths(role: TenureRole, now = new Date()): number | null {
   const start = parseResumeDate(role.start ?? undefined);
   if (!start) return null;
-  const end = isCurrent(role)
-    ? { y: now.getFullYear(), m: now.getMonth() }
-    : parseResumeDate(role.end ?? undefined);
-  if (!end) return null;
-  return monthsBetween(start, end);
+  const today = currentYearMonth(now);
+  const stated = isCurrent(role) ? today : parseResumeDate(role.end ?? undefined);
+  if (!stated) return null;
+  return tenureMonths(start, compareYearMonth(stated, today) > 0 ? today : stated);
 }
 
 /**
@@ -185,14 +137,17 @@ export function analyzeTenureStability(
   let completedRoleCount = 0;
   let longAnchorCount = 0;
 
-  for (const role of roles) {
+  const today = currentYearMonth(now);
+  const resolved = resolveChronology(roles, now);
+  for (const [index, role] of roles.entries()) {
     if (!role.title && !role.company && !role.start) continue;
-    const months = roleTenureMonths(role, now);
-    if (months == null) continue;
+    const { start, end, open } = resolved[index]!;
+    if (!start || !end || compareYearMonth(start, today) > 0) continue;
+    const months = tenureMonths(start, end);
 
     if (months >= LONG_ANCHOR_MONTHS) longAnchorCount++;
 
-    if (isCurrent(role)) continue;
+    if (open) continue;
 
     completedRoleCount++;
     if (months > 0 && months < SHORT_TENURE_MONTHS) {

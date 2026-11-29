@@ -5,6 +5,13 @@ import type {
   TextConfidence,
   Trajectory,
 } from "../types";
+import {
+  compareYearMonth,
+  currentYearMonth,
+  monthsBetween,
+  resolveChronology,
+  type ResolvedRole,
+} from "../resume/chronology";
 
 const STRATUM_I = ["scheduled", "booked", "filed", "processed", "greeted", "entered"];
 const STRATUM_II = [
@@ -37,11 +44,11 @@ function inferStratum(text: string): { stratum: string; verbs: RoRoleAssessment[
   return { stratum: "I", verbs };
 }
 
-function yearsBetween(start?: string, end?: string): number {
-  if (!start) return 0;
-  const startDate = new Date(start);
-  const endDate = end ? new Date(end) : new Date();
-  return Math.max(0, (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24 * 365));
+function yearsHeld({ start, end }: ResolvedRole, now: Date): number {
+  if (!start || !end) return 0;
+  const today = currentYearMonth(now);
+  const capped = compareYearMonth(end, today) > 0 ? today : end;
+  return Math.max(0, monthsBetween(start, capped) / 12);
 }
 
 export function assessRoFromExperience(
@@ -50,6 +57,7 @@ export function assessRoFromExperience(
     company: string;
     start?: string;
     end?: string;
+    current?: boolean;
     summary?: string;
   }>,
   options?: {
@@ -58,10 +66,12 @@ export function assessRoFromExperience(
     reasoningText?: string;
   },
 ): Omit<RoAssessmentRow, "id" | "candidate_id" | "created_at"> {
-  const perRole: RoRoleAssessment[] = experience.map((role) => {
+  const now = new Date();
+  const chronology = resolveChronology(experience, now);
+  const perRole: RoRoleAssessment[] = experience.map((role, index) => {
     const text = `${role.title} ${role.summary ?? ""}`;
     const inferred = inferStratum(text);
-    const years = yearsBetween(role.start, role.end);
+    const years = yearsHeld(chronology[index]!, now);
     return {
       role: role.title,
       company: role.company,

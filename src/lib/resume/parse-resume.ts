@@ -1,3 +1,4 @@
+import { parseResumeDate, yearMonthLabel } from "./chronology";
 import type { ParsedResumeReview } from "./types";
 
 function heuristicParse(
@@ -12,15 +13,19 @@ function heuristicParse(
     end?: string;
     current?: boolean;
     summary?: string;
-  }>).map((entry) => ({
-    title: entry.title ?? "Role",
-    company: entry.company ?? "Company",
-    start: entry.start?.slice(0, 7) ?? null,
-    end: entry.current ? null : entry.end?.slice(0, 7) ?? null,
-    current: Boolean(entry.current),
-    bullets: entry.summary ? [entry.summary] : [],
-    resumeLine: `${entry.title ?? ""} · ${entry.company ?? ""}`.trim(),
-  }));
+  }>).map((entry) => {
+    const end = parseResumeDate(entry.end);
+    return {
+      title: entry.title ?? "Role",
+      company: entry.company ?? "Company",
+      start: entry.start?.slice(0, 7) ?? null,
+      // Kept even when flagged current: the chronology decides which role is still open.
+      end: end ? yearMonthLabel(end) : null,
+      current: Boolean(entry.current),
+      bullets: entry.summary ? [entry.summary] : [],
+      resumeLine: `${entry.title ?? ""} · ${entry.company ?? ""}`.trim(),
+    };
+  });
 
   return {
     chronologySummary: "Parsed from Workable structured fields — run full résumé ingest for line-level review.",

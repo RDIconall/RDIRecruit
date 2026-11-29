@@ -1,4 +1,6 @@
 import type { NarrativeSegment } from "../types";
+import { resolvedEndLabel, roleSegments } from "../narrative/builder";
+import { chronologicalOrder, resolveChronology } from "./chronology";
 import type { ParsedResumeReview } from "./types";
 
 function formatSpan(start: string | null, end: string | null, current?: boolean): string {
@@ -18,12 +20,17 @@ export function narrativeFromParsedResume(parsed: ParsedResumeReview): Narrative
     });
   }
 
-  const sortedRoles = [...parsed.roles].sort((a, b) =>
-    (a.start ?? "").localeCompare(b.start ?? ""),
-  );
+  if (!parsed.gaps.length) {
+    segments.push(...roleSegments(parsed.roles));
+    return segments;
+  }
+
+  const resolved = resolveChronology(parsed.roles);
+  const order = chronologicalOrder(resolved);
 
   let gapIndex = 0;
-  for (const role of sortedRoles) {
+  for (const index of order) {
+    const role = parsed.roles[index]!;
     while (
       gapIndex < parsed.gaps.length &&
       parsed.gaps[gapIndex]!.start <= (role.start ?? "")
@@ -39,7 +46,7 @@ export function narrativeFromParsedResume(parsed: ParsedResumeReview): Narrative
     }
 
     segments.push({
-      span: formatSpan(role.start, role.end, role.current),
+      span: role.start ? `${role.start.slice(0, 7)} – ${resolvedEndLabel(resolved[index]!)}` : "unknown",
       type: "role",
       text: `${role.title} at ${role.company}`,
     });

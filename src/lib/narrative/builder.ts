@@ -1,11 +1,12 @@
 import type { NarrativeSegment } from "../types";
-
-function monthDiff(start: Date, end: Date): number {
-  return (
-    (end.getFullYear() - start.getFullYear()) * 12 +
-    (end.getMonth() - start.getMonth())
-  );
-}
+import {
+  chronologicalOrder,
+  monthsBetween,
+  resolveChronology,
+  yearMonthLabel,
+  type ResolvedRole,
+  type YearMonth,
+} from "../resume/chronology";
 
 function formatSpan(start?: string, end?: string): string {
   if (!start) return "unknown";
@@ -13,14 +14,62 @@ function formatSpan(start?: string, end?: string): string {
   return `${start.slice(0, 7)} – ${endLabel}`;
 }
 
+export function resolvedEndLabel(resolved: ResolvedRole): string {
+  if (resolved.open) return "present";
+  return resolved.end ? yearMonthLabel(resolved.end) : "undated";
+}
+
+type NarrativeRole = {
+  title: string;
+  company: string;
+  start?: string | null;
+  end?: string | null;
+  current?: boolean | null;
+};
+
+/** Role rows in start order, with a gap row wherever a dated break exceeds two months. */
+export function roleSegments(experience: NarrativeRole[], now = new Date()): NarrativeSegment[] {
+  const resolved = resolveChronology(experience, now);
+  const order = chronologicalOrder(resolved);
+
+  const segments: NarrativeSegment[] = [];
+  let previousEnd: YearMonth | null = null;
+  let previousUndated = false;
+  for (const index of order) {
+    const role = experience[index]!;
+    const { start, end } = resolved[index]!;
+
+    if (start && previousEnd) {
+      const gapMonths = monthsBetween(previousEnd, start);
+      if (gapMonths > 2) {
+        segments.push({
+          span: `${yearMonthLabel(previousEnd)} – ${yearMonthLabel(start)}`,
+          type: "gap",
+          text: previousUndated
+            ? `[Up to ~${gapMonths} months between roles — earlier role has no usable end date; confirm dates]`
+            : `[~${gapMonths} months between roles — likely job search]`,
+          assumption: true,
+        });
+      }
+    }
+
+    segments.push({
+      span: role.start ? `${role.start.slice(0, 7)} – ${resolvedEndLabel(resolved[index]!)}` : "unknown",
+      type: "role",
+      text: `${role.title} at ${role.company}`,
+    });
+
+    if (start) {
+      previousEnd = end ?? start;
+      previousUndated = !end;
+    }
+  }
+
+  return segments;
+}
+
 export function buildLifeNarrative(input: {
-  experience: Array<{
-    title: string;
-    company: string;
-    start?: string;
-    end?: string;
-    current?: boolean;
-  }>;
+  experience: NarrativeRole[];
   education: Array<{
     school: string;
     degree?: string;
@@ -38,35 +87,6 @@ export function buildLifeNarrative(input: {
     });
   }
 
-  const roles = [...input.experience].sort((a, b) =>
-    (a.start ?? "").localeCompare(b.start ?? ""),
-  );
-
-  let previousEnd: Date | null = null;
-  for (const role of roles) {
-    const start = role.start ? new Date(role.start) : null;
-    const end = role.end && !role.current ? new Date(role.end) : new Date();
-
-    if (start && previousEnd) {
-      const gapMonths = monthDiff(previousEnd, start);
-      if (gapMonths > 2) {
-        segments.push({
-          span: formatSpan(previousEnd.toISOString(), start.toISOString()),
-          type: "gap",
-          text: `[~${gapMonths} months between roles — likely job search]`,
-          assumption: true,
-        });
-      }
-    }
-
-    segments.push({
-      span: formatSpan(role.start, role.current ? undefined : role.end),
-      type: "role",
-      text: `${role.title} at ${role.company}`,
-    });
-
-    if (start && end) previousEnd = end;
-  }
-
+  segments.push(...roleSegments(input.experience));
   return segments;
 }
