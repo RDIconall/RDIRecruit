@@ -101,7 +101,19 @@ function emptyPool(
   };
 }
 
-type EvalRow = { candidate_id: string; kind: string; payload: Record<string, unknown>; created_at: string };
+type EvalRow = {
+  candidate_id: string;
+  kind: string;
+  ref?: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+
+// The only verification row the board trusts is the grader's claims table
+// (run-score writes it with this ref). Other writers — résumé ingest, legacy
+// heuristic passes — never compare the application to the profile, so a newer
+// row from them must not displace the grader's discrepancy findings.
+const GRADER_VERIFICATION_REF = "profile";
 
 /**
  * Fetch ALL evaluation rows for a set of candidates, paging past PostgREST's
@@ -121,7 +133,7 @@ async function fetchEvaluationsPaged(
     for (let from = 0; ; from += PAGE) {
       const { data, error } = await supabase
         .from("evaluations")
-        .select("candidate_id, kind, payload, created_at, id")
+        .select("candidate_id, kind, ref, payload, created_at, id")
         .in("candidate_id", batch)
         .order("candidate_id", { ascending: true })
         .order("created_at", { ascending: true })
@@ -185,9 +197,9 @@ function groupEvaluations(rows: EvalRow[]): Map<string, CandidateEvaluations> {
 
   const result = new Map<string, CandidateEvaluations>();
   for (const [id, list] of byCandidate) {
-    const latest = (kind: string) =>
+    const latest = (kind: string, ref?: string) =>
       list
-        .filter((r) => r.kind === kind)
+        .filter((r) => r.kind === kind && (ref === undefined || r.ref === ref))
         .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))[0]?.payload ?? null;
     // Multi-row kinds (role_read, answer_grade) are inserted as one batch per
     // scoring run, so every row in a run shares a single created_at. Overlapping
@@ -206,7 +218,7 @@ function groupEvaluations(rows: EvalRow[]): Map<string, CandidateEvaluations> {
     result.set(id, {
       invest: latest("invest_head") as unknown as InvestPayload | null,
       dig: latest("dig_in") as unknown as DigInPayload | null,
-      verification: latest("verification") as unknown as VerificationPayload | null,
+      verification: latest("verification", GRADER_VERIFICATION_REF) as unknown as VerificationPayload | null,
       roleReads: latestBatch("role_read") as unknown as RoleReadPayload[],
       answerGrades: latestBatch("answer_grade") as unknown as AnswerGradePayload[],
       fitRead: parseFitRead(latest("fit_read")),
@@ -272,7 +284,7 @@ export async function loadOneCandidate(candidateId: string): Promise<OneCandidat
     supabase.from("candidate_overlay").select("*").eq("candidate_id", candidateId).maybeSingle(),
     supabase.from("applications").select("candidate_id, answers, cover_letter, parsed_experience, resume_text, resume_url").eq("candidate_id", candidateId).maybeSingle(),
     supabase.from("narratives").select("segments").eq("candidate_id", candidateId).order("generated_at", { ascending: false }).limit(1),
-    supabase.from("evaluations").select("candidate_id, kind, payload, created_at").eq("candidate_id", candidateId),
+    supabase.from("evaluations").select("candidate_id, kind, ref, payload, created_at").eq("candidate_id", candidateId),
     supabase.from("evidence").select("*").eq("candidate_id", candidateId).in("source_type", [...INTERVIEW_EVIDENCE_TYPES]),
     getWorkingFiles([candidateId]),
   ]);
