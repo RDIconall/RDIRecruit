@@ -40,6 +40,7 @@ import {
   type TenureStability,
 } from "./tenure-stability";
 import { decisionFromSentiment, type FitRead } from "./fit-read";
+import { resolveChronology, type ResolvedRole, type YearMonth } from "../resume/chronology";
 import type {
   AnswerRow,
   Candidate,
@@ -734,13 +735,23 @@ function yearLabel(date: string | null | undefined): string | null {
   return d.toLocaleDateString("en-US", { year: "numeric", month: "short" });
 }
 
-function resumePeriod(entry: ParsedExperienceEntry): string {
+function monthLabel(value: YearMonth): string {
+  return new Date(Date.UTC(value.y, value.m, 1)).toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+}
+
+function resumePeriod(entry: ParsedExperienceEntry, resolved: ResolvedRole): string {
   const start = yearLabel(entry.start);
-  const end = entry.current ? "Present" : yearLabel(entry.end);
-  if (start && end) return `${start} – ${end}`;
-  if (start) return `${start} – Present`;
-  if (end) return end;
-  return "—";
+  if (!resolved.start) {
+    const end = resolved.end ? monthLabel(resolved.end) : null;
+    if (start && end) return `${start} – ${end}`;
+    return start ?? end ?? "—";
+  }
+  const end = resolved.open ? "Present" : resolved.end ? monthLabel(resolved.end) : "End date not given";
+  return `${start} – ${end}`;
 }
 
 function bulletsFromSummary(summary: string | null | undefined): string[] {
@@ -755,11 +766,12 @@ function resumeFrom(application: ApplicationLite | null): ResumeView {
   const entries = (application?.parsed_experience ?? []).filter(
     (e): e is ParsedExperienceEntry => Boolean(e && (e.title || e.company || e.summary)),
   );
-  const roles: ResumeRole[] = entries.map((e) => ({
+  const chronology = resolveChronology(entries);
+  const roles: ResumeRole[] = entries.map((e, index) => ({
     title: (e.title ?? "").trim() || "Role",
     company: (e.company ?? "").trim() || "—",
-    period: resumePeriod(e),
-    current: Boolean(e.current),
+    period: resumePeriod(e, chronology[index]!),
+    current: chronology[index]!.open,
     bullets: bulletsFromSummary(e.summary),
   }));
   const fullText = application?.resume_text?.trim() || undefined;
