@@ -1,5 +1,6 @@
 import type { EvaluatorOutput } from "../scoring/evaluator";
 import type { Decision, DecisionRead, ValueRead } from "../triage/types";
+import { isRichAsk, normalizeSalaryValue, RICH_ASK_HEADLINE } from "./salary-value";
 
 function decisionFor(evaluation: EvaluatorOutput): Decision {
   if (
@@ -27,7 +28,8 @@ function decisionFor(evaluation: EvaluatorOutput): Decision {
     verificationRead.includes("material") ||
     evaluation.verification.claims.some((claim) => claim.verdict === "DISCREPANCY");
   if (discrepancy) return "backup";
-  if ((!evaluation.salaryAsk || evaluation.salaryValue === "unstated") && evaluation.total < 82) {
+  const salaryValue = normalizeSalaryValue(evaluation.salaryValue) ?? "unstated";
+  if ((!evaluation.salaryAsk || salaryValue === "unstated") && evaluation.total < 82) {
     return "backup";
   }
   return evaluation.total >= 70 ? "interview" : "backup";
@@ -47,29 +49,18 @@ function nextAction(decision: Decision, postInterview: boolean): string {
 }
 
 function valueRead(evaluation: EvaluatorOutput): ValueRead {
-  if (!evaluation.salaryAsk || evaluation.salaryValue === "unstated") {
+  const salaryValue = normalizeSalaryValue(evaluation.salaryValue) ?? "unstated";
+  if (!evaluation.salaryAsk || salaryValue === "unstated") {
     return {
       headline: "Ask not stated",
       level: "none",
       detail: "Judge the candidate on strength alone and confirm salary before the next step.",
     };
   }
-  const level: ValueRead["level"] =
-    evaluation.salaryValue === "justified" || evaluation.salaryValue === "great value"
-      ? "strong"
-      : evaluation.salaryValue === "poor value"
-        ? "weak"
-        : "fair";
-  return {
-    headline:
-      level === "strong"
-        ? "Strength supports the ask"
-        : level === "weak"
-          ? "Limited evidence for the ask"
-          : "Priced about right",
-    level,
-    detail: evaluation.salaryVector,
-  };
+  if (isRichAsk(salaryValue)) {
+    return { headline: RICH_ASK_HEADLINE, level: "weak", detail: evaluation.salaryVector };
+  }
+  return { headline: "Strength supports the ask", level: "strong", detail: evaluation.salaryVector };
 }
 
 export function decisionReadFromEvaluation(
