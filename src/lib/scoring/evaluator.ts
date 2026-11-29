@@ -4,6 +4,7 @@ import { logClaudeUsage } from "../ai/usage";
 import { env, hasAnthropic } from "../env";
 import { gradeLog } from "../triage/grade-log";
 import { analyzeTenureStability, capTenureCategoryScore } from "../triage/tenure-stability";
+import { normalizeSalaryValue } from "../analysis/salary-value";
 import type { SeatContext } from "../jobs/seat-context";
 import type {
   AlternateSeatSignal,
@@ -767,7 +768,7 @@ function normalize(parsed: Partial<EvaluatorOutput>, input: EvaluatorInput): Eva
     decisionBand: gateAdjustment.band,
     total,
     confidence: parsed.confidence ?? "medium",
-    salaryValue: parsed.salaryValue ?? "unstated",
+    salaryValue: normalizeSalaryValue(parsed.salaryValue) ?? "unstated",
     salaryAsk: parsed.salaryAsk ?? null,
     seatStratum: parsed.seatStratum ?? input.seat.seatStratum,
     currentCapability: parsed.currentCapability ?? "—",

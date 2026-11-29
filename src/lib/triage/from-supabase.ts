@@ -16,9 +16,11 @@ import type {
   NarrativeSegment,
   RoAssessmentRow,
   RoleReadPayload,
+  SalaryValue,
   ScoreRow,
   VerificationPayload,
 } from "../types";
+import { isRichAsk, normalizeSalaryValue, RICH_ASK_HEADLINE } from "../analysis/salary-value";
 import { wbCandidate } from "../workable/links";
 import { reviewerSignalFor } from "./reviewer";
 import { askNumK, cityState } from "./format";
@@ -195,7 +197,7 @@ function ungatedDecision(input: MapInput): Decision {
   // candidate is held as a backup with the thing-to-confirm surfaced as a caveat.
   if (hasDiscrepancy(evals.verification)) return "backup";
 
-  const salaryUnstated = !evals.invest?.ask || (score.salary_value ?? "") === "unstated";
+  const salaryUnstated = !evals.invest?.ask || normalizeSalaryValue(score.salary_value) === "unstated";
   if (salaryUnstated && total < 82) return "backup";
   // The borderline (HOLD) band is NOT interview-ready — only a file that holds
   // the level for the seat goes on the list a human works top-down.
@@ -923,9 +925,18 @@ function specReadFrom(input: MapInput, decision: Decision): VerdictRead {
 /**
  * The value read is a salary-vs-strength headline, not the interview-list order.
  * Rank order is job-description match, then problem complexity (see rankWeight).
- * A model "strong" value still has to be backed by answers and rubric grading.
+ * A model "strong" value still has to be backed by answers and rubric grading,
+ * and a priced read never outranks the grader's own rich-ask salary grade.
  */
-function groundValueRead(value: ValueRead, answers: VerdictRead, spec: VerdictRead): ValueRead {
+function groundValueRead(
+  value: ValueRead,
+  answers: VerdictRead,
+  spec: VerdictRead,
+  salaryValue: SalaryValue | null,
+): ValueRead {
+  if (isRichAsk(salaryValue) && (value.level === "strong" || value.level === "fair")) {
+    return { headline: RICH_ASK_HEADLINE, level: "weak", detail: value.detail };
+  }
   if (value.level !== "strong") return value;
   const strength = fitWeight(answers.level) + fitWeight(spec.level); // 0..4
   if (strength >= 3) return value;
@@ -947,12 +958,12 @@ function groundValueRead(value: ValueRead, answers: VerdictRead, spec: VerdictRe
  * caveat ("Salary expectation not stated…") carries the follow-up.
  */
 function valueReadFrom(input: MapInput, decision: Decision, answers: VerdictRead, spec: VerdictRead): ValueRead {
-  if (input.read?.value) return groundValueRead(input.read.value, answers, spec);
+  const salaryValue = normalizeSalaryValue(input.score?.salary_value);
+  if (input.read?.value) return groundValueRead(input.read.value, answers, spec, salaryValue);
   if (decision === "blocked") {
     return { headline: "No read yet", level: "none", detail: "Materials incomplete — strength-vs-salary read pending." };
   }
 
-  const salaryValue = (input.score?.salary_value ?? "").toLowerCase();
   const unpriced = !input.evals.invest?.ask || salaryValue === "unstated";
   if (unpriced) {
     return {
@@ -963,7 +974,7 @@ function valueReadFrom(input: MapInput, decision: Decision, answers: VerdictRead
   }
 
   const strength = fitWeight(answers.level) + fitWeight(spec.level); // 0..4
-  const richAsk = salaryValue === "rich for fit" || salaryValue === "poor value";
+  const richAsk = isRichAsk(salaryValue);
   const goodValue = salaryValue === "great value" || salaryValue === "justified";
 
   let level: ValueRead["level"];
@@ -1034,10 +1045,9 @@ export function mapCandidate(input: MapInput): Candidate {
       : dig?.resolve?.[0] || input.evals.verification?.read || "No decisive risk surfaced.";
   const risk = input.read?.risk || riskBase;
 
-  const salaryValue = input.score?.salary_value ?? null;
+  const salaryValue = normalizeSalaryValue(input.score?.salary_value);
   const askTier = askTierFor(salaryValue);
-  const mismatch =
-    salaryValue === "rich for fit" || salaryValue === "poor value" || hasDiscrepancy(input.evals.verification);
+  const mismatch = isRichAsk(salaryValue) || hasDiscrepancy(input.evals.verification);
 
   const location = input.candidate.location || ((input.candidate.raw?.address as string) ?? "") || "—";
 
@@ -1132,7 +1142,7 @@ export function mapCandidate(input: MapInput): Candidate {
         ? "Review blocked"
         : hasDiscrepancy(input.evals.verification)
           ? "Contradiction"
-          : salaryValue === "rich for fit" || salaryValue === "poor value"
+          : isRichAsk(salaryValue)
             ? "Ask / level mismatch"
             : undefined,
     mismatchRead:
