@@ -58,6 +58,21 @@ function backoffMs(attempt: number): number {
   return Math.round(ceil / 2 + Math.random() * (ceil / 2));
 }
 
+/**
+ * Encode one id for an SPI v3 path. Every request carries the server token, so a
+ * caller-supplied shortcode or candidate id must stay a single segment: a `/` or
+ * a bare `.`/`..` would otherwise resolve to a different Workable resource.
+ */
+export function workablePathSegment(value: string): string {
+  const raw = typeof value === "string" ? value : "";
+  if (!raw || raw === "." || raw === "..") {
+    throw new Error("Invalid Workable path segment");
+  }
+  return encodeURIComponent(raw);
+}
+
+const seg = workablePathSegment;
+
 export async function workableFetch<T>(
   path: string,
   options: RequestInit = {},
@@ -229,7 +244,7 @@ export async function getJob(shortcode: string): Promise<WorkableJob> {
   // therefore yielded `undefined`, so `full_description` was silently dropped and
   // every job spec resolved empty (blocking grading). Accept either shape.
   const data = await workableFetch<{ job?: WorkableJob } & Partial<WorkableJob>>(
-    `/jobs/${shortcode}`,
+    `/jobs/${seg(shortcode)}`,
   );
   return (data.job ?? (data as WorkableJob));
 }
@@ -245,7 +260,7 @@ export async function listCandidates(
   if (params?.updated_after) query.set("updated_after", params.updated_after);
   const qs = query.toString() ? `?${query}` : "";
   const data = await workableFetch<{ candidates: WorkableCandidate[] }>(
-    `/jobs/${shortcode}/candidates${qs}`,
+    `/jobs/${seg(shortcode)}/candidates${qs}`,
   );
   return data.candidates;
 }
@@ -255,7 +270,7 @@ export async function getCandidate(
   id: string,
 ): Promise<WorkableCandidate> {
   const data = await workableFetch<{ candidate: WorkableCandidate }>(
-    `/jobs/${shortcode}/candidates/${id}`,
+    `/jobs/${seg(shortcode)}/candidates/${seg(id)}`,
   );
   return data.candidate;
 }
@@ -269,7 +284,7 @@ export async function getCandidate(
 export async function getCandidateById(id: string): Promise<WorkableCandidate> {
   const data = await workableFetch<
     { candidate?: WorkableCandidate } & Partial<WorkableCandidate>
-  >(`/candidates/${id}`);
+  >(`/candidates/${seg(id)}`);
   return data.candidate ?? (data as WorkableCandidate);
 }
 
@@ -287,7 +302,7 @@ export async function listAllCandidates(
   query.set("limit", "100");
   if (params?.updatedAfter) query.set("updated_after", params.updatedAfter);
   return fetchAllPages<WorkableCandidate>(
-    `/jobs/${shortcode}/candidates?${query}`,
+    `/jobs/${seg(shortcode)}/candidates?${query}`,
     "candidates",
   );
 }
@@ -316,7 +331,7 @@ export async function listCandidateActivities(
   const query = new URLSearchParams();
   query.set("limit", String(params?.limit ?? 50));
   const data = await workableFetch<{ activities: WorkableActivity[] }>(
-    `/candidates/${candidateId}/activities?${query}`,
+    `/candidates/${seg(candidateId)}/activities?${query}`,
   );
   return data.activities ?? [];
 }
@@ -393,7 +408,7 @@ export async function moveCandidateStage(
 ): Promise<WorkableWriteResult> {
   const memberId = getWorkableMemberId();
   if (!memberId) return skipWrite("move");
-  await workableFetch<unknown>(`/candidates/${candidateId}/move`, {
+  await workableFetch<unknown>(`/candidates/${seg(candidateId)}/move`, {
     method: "POST",
     body: JSON.stringify({ member_id: memberId, target_stage: targetStage }),
   });
@@ -411,7 +426,7 @@ export async function addCandidateNote(
 ): Promise<WorkableWriteResult> {
   const memberId = getWorkableMemberId();
   if (!memberId) return skipWrite("comment");
-  await workableFetch<unknown>(`/candidates/${candidateId}/comments`, {
+  await workableFetch<unknown>(`/candidates/${seg(candidateId)}/comments`, {
     method: "POST",
     body: JSON.stringify({ member_id: memberId, comment: { body } }),
   });
@@ -440,7 +455,7 @@ export async function addCandidateTags(
     );
   }
   const merged = Array.from(new Set([...existing, ...tags]));
-  await workableFetch<unknown>(`/candidates/${candidateId}/tags`, {
+  await workableFetch<unknown>(`/candidates/${seg(candidateId)}/tags`, {
     method: "PUT",
     body: JSON.stringify({ tags: merged }),
   });
@@ -459,7 +474,7 @@ export async function disqualifyCandidate(
 ): Promise<WorkableWriteResult> {
   const memberId = getWorkableMemberId();
   if (!memberId) return skipWrite("disqualify");
-  await workableFetch<unknown>(`/candidates/${candidateId}/disqualify`, {
+  await workableFetch<unknown>(`/candidates/${seg(candidateId)}/disqualify`, {
     method: "POST",
     body: JSON.stringify({
       member_id: memberId,
@@ -476,7 +491,7 @@ export async function disqualifyCandidate(
 export async function revertCandidate(candidateId: string): Promise<WorkableWriteResult> {
   const memberId = getWorkableMemberId();
   if (!memberId) return skipWrite("revert");
-  await workableFetch<unknown>(`/candidates/${candidateId}/revert`, {
+  await workableFetch<unknown>(`/candidates/${seg(candidateId)}/revert`, {
     method: "POST",
     body: JSON.stringify({ member_id: memberId }),
   });
@@ -491,7 +506,7 @@ export interface WorkableStage {
 
 export async function listStages(shortcode: string): Promise<WorkableStage[]> {
   const data = await workableFetch<{ stages: WorkableStage[] }>(
-    `/jobs/${shortcode}/stages`,
+    `/jobs/${seg(shortcode)}/stages`,
   );
   return data.stages;
 }
