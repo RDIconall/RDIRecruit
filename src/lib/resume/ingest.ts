@@ -104,18 +104,23 @@ export async function ingestResumeForCandidate(input: {
       .eq("candidate_id", input.candidateId);
   }
 
+  // Matches on ref alone so legacy chronology rows written under kind
+  // "verification" are cleared too; the grader's row (ref "profile") is untouched.
   await supabase
     .from("evaluations")
     .delete()
     .eq("candidate_id", input.candidateId)
     .eq("ref", "resume-chronology");
 
+  // Chronology lives on its own kind: the board treats "verification" as the
+  // grader's application-vs-profile integrity record. The heuristic parser does
+  // not read the résumé text, so it can never certify a file CLEAN.
   await supabase.from("evaluations").insert({
     candidate_id: input.candidateId,
-    kind: "verification",
+    kind: "resume_chronology",
     ref: "resume-chronology",
     payload: {
-      verdict: parsed.dateFlags.length ? "WATCH" : "CLEAN",
+      verdict: parsed.dateFlags.length ? "WATCH" : parsed.modelVersion === "heuristic" ? "UNREVIEWED" : "CLEAN",
       category: "Résumé chronology",
       explanation: parsed.chronologySummary,
       flags: parsed.dateFlags,
