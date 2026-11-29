@@ -16,6 +16,7 @@ import { getWorkingFileContent } from "@/app/actions/triage";
 import { Avatar, WorkableStageChip } from "./pool-shared";
 import { nextStageSlug, type StageColumn } from "@/lib/triage/stages";
 import { CM } from "@/lib/triage/theme";
+import { findSameEmployerRole } from "@/lib/triage/employer";
 
 const mono = (extra: CSSProperties = {}): CSSProperties => ({ fontFamily: APP.mono, ...extra });
 
@@ -131,18 +132,6 @@ function buildRecord(c: Candidate): RecordRow[] {
   const steps = c.careerProgression?.steps ?? [];
   const roles = c.resume?.roles ?? [];
 
-  const matchRole = (company: string, role: string) => {
-    const cl = (company || "").toLowerCase();
-    const rl = (role || "").toLowerCase();
-    return (
-      roles.find(
-        (r) =>
-          r.company &&
-          cl &&
-          (r.company.toLowerCase().includes(cl.slice(0, 6)) || cl.includes(r.company.toLowerCase().slice(0, 6))),
-      ) ?? roles.find((r) => r.title && rl && r.title.toLowerCase().includes(rl.slice(0, 6)))
-    );
-  };
   // Pick the most quantified / longest bullet as the "biggest accomplishment".
   const topBullet = (bullets: string[]): string => {
     if (!bullets.length) return "";
@@ -155,7 +144,7 @@ function buildRecord(c: Candidate): RecordRow[] {
 
   if (steps.length) {
     return steps.map((s) => {
-      const rr = matchRole(s.company, s.role);
+      const rr = findSameEmployerRole(roles, s.company, s.role);
       const accomplishment = topBullet(rr?.bullets ?? []) || (s.verbs.length ? s.verbs.join(", ") : "—");
       return {
         years: rr?.period || "—",
@@ -280,19 +269,9 @@ export function CandidateDossier({ wsApi, activeId, openPool, stages }: Props) {
   const chartPts: ChartPoint[] = (() => {
     if (!c.careerProgression?.hasData) return [];
     const roles = c.resume?.roles ?? [];
-    // Career steps carry no dates, so borrow the matching résumé role's period to order them.
-    const periodFor = (company: string, role: string): string | undefined => {
-      const cl = (company || "").toLowerCase();
-      const rl = (role || "").toLowerCase();
-      const hit =
-        roles.find(
-          (r) =>
-            r.company &&
-            cl &&
-            (r.company.toLowerCase().includes(cl.slice(0, 6)) || cl.includes(r.company.toLowerCase().slice(0, 6))),
-        ) ?? roles.find((r) => r.title && rl && r.title.toLowerCase().includes(rl.slice(0, 6)));
-      return hit?.period;
-    };
+    // Career steps carry no dates, so borrow the same employer's résumé period to order them.
+    const periodFor = (company: string, role: string): string | undefined =>
+      findSameEmployerRole(roles, company, role)?.period;
     const rolePts = steps
       .map((s, i) => {
         const y = stratumToNum(s.stratum);
