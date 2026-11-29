@@ -40,8 +40,11 @@ function inferStratum(text: string): { stratum: string; verbs: RoRoleAssessment[
 function yearsBetween(start?: string, end?: string): number {
   if (!start) return 0;
   const startDate = new Date(start);
-  const endDate = end ? new Date(end) : new Date();
-  return Math.max(0, (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24 * 365));
+  const now = Date.now();
+  const recordedEnd = end ? new Date(end).getTime() : now;
+  // An end date after today is applicant-entered; measure only through today.
+  const endTime = Number.isNaN(recordedEnd) ? recordedEnd : Math.min(recordedEnd, now);
+  return Math.max(0, (endTime - startDate.getTime()) / (1000 * 60 * 60 * 24 * 365));
 }
 
 export function assessRoFromExperience(
