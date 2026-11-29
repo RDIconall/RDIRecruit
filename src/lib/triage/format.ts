@@ -77,32 +77,90 @@ export function cityState(raw: string | null | undefined): string {
   return city ?? parts[parts.length - 1];
 }
 
-/** Parse a salary token like "$145,000", "145k", "145" into thousands (→ 145). */
+const SCALE = "(?:thousand|k|million|mil|mm|m|billion|bn)(?![a-z])";
+const MONEY_TOKEN = `\\$?\\s*\\d[\\d,]*(?:\\.\\d+)?(?:\\s*${SCALE})?`;
+const RANGE_RE = new RegExp(`(${MONEY_TOKEN})\\s*(?:-|–|—|\\bto\\b)\\s*(${MONEY_TOKEN})`, "gi");
+const SINGLE_RE = new RegExp(MONEY_TOKEN, "gi");
+// Only the amount directly after the keyword is excluded, so a later clause in
+// the same aside ("excluding bonus; firm at $240k") still counts.
+const EXCLUDED_RE = new RegExp(
+  `\\b(?:excluding|excludes|excl\\.?|not including|exclusive of)\\s+(?:(?:the|a|an|my|any)\\s+)?(?:${MONEY_TOKEN}\\s*(?:-|–|—|\\bto\\b)\\s*)?${MONEY_TOKEN}`,
+  "gi",
+);
+const RETIREMENT_PLAN_RE = /(?<![$\d.,])\b(?:401|403|457)\s*[([]?\s*[kb]\s*[)\]]?(?![a-z])/gi;
+const NON_MONEY_UNIT_RE =
+  /^\s*(?:%|percent\b|years?\b|yrs?\b|months?\b|mos?\b|weeks?\b|wks?\b|days?\b|hours?\b|hrs?\b|minutes?\b|mins?\b|miles?\b|mi\b|km\b|people\b|persons?\b|employees?\b|reports?\b|staff\b|units?\b|x\b)/i;
+
+/** Parse a salary token like "$145,000", "145k", "145", "$1.2M" into thousands (→ 145). */
 function tokenToK(token: string): number | null {
-  const hasK = /k/i.test(token);
   const digits = token.replace(/[^0-9.]/g, "");
   if (!digits) return null;
   const n = parseFloat(digits);
   if (!Number.isFinite(n)) return null;
-  if (hasK) return Math.round(n);
+  const scale = token.match(/(thousand|k|million|mil|mm|m|billion|bn)\s*$/i)?.[1]?.toLowerCase();
+  if (scale === "k" || scale === "thousand") return Math.round(n);
+  if (scale === "billion" || scale === "bn") return Math.round(n * 1_000_000);
+  if (scale) return Math.round(n * 1000);
   if (n >= 1000) return Math.round(n / 1000);
   return Math.round(n);
 }
 
-const MONEY_TOKEN = "\\$?\\s*[\\d,]+(?:\\.\\d+)?\\s*[kK]?";
-const RANGE_RE = new RegExp(`(${MONEY_TOKEN})\\s*(?:-|–|—|to)\\s*(${MONEY_TOKEN})`, "i");
-const SINGLE_RE = new RegExp(`\\$?\\s*[\\d,]+(?:\\.\\d+)?\\s*[kK]?`, "g");
-
 /** True for a bare 4-digit year-looking number (no $ / k) — keeps "2019" out of salaries. */
 function looksLikeYear(token: string): boolean {
-  return /^\s*(19|20)\d{2}\s*$/.test(token) && !/[$k]/i.test(token);
+  return /^\s*(19|20)\d{2}\s*$/.test(token);
+}
+
+/** A bare number (no $ or scale) that is a count or duration, e.g. "5 years", "200 people". */
+function isNonMoney(token: string, after: string): boolean {
+  if (/\$/.test(token) || new RegExp(`${SCALE}\\s*$`, "i").test(token)) return false;
+  return looksLikeYear(token) || NON_MONEY_UNIT_RE.test(after);
+}
+
+type ParsedAsk = { low: number; high: number; isRange: boolean };
+
+/**
+ * Read every amount in a salary ask, inside parentheses or out, and pick the
+ * one the pool should show and sort on: the highest single amount or range low
+ * end, so no stated figure ranks below a smaller one written beside it. An
+ * amount directly after "excluding" is not part of the ask. Parentheses only
+ * bound ranges; they never hide an amount.
+ */
+function parseAsk(raw: string): ParsedAsk | null {
+  const text = raw.normalize("NFKC").replace(RETIREMENT_PLAN_RE, " ").replace(EXCLUDED_RE, " ");
+  let best = null as ParsedAsk | null;
+  const consider = (cand: ParsedAsk) => {
+    if (cand.low <= 0) return;
+    if (!best || cand.low > best.low || (cand.low === best.low && cand.high > best.high)) best = cand;
+  };
+
+  for (const segment of text.split(/[()[\]{}]/)) {
+    let rest = segment;
+    for (const m of segment.matchAll(RANGE_RE)) {
+      const start = m.index ?? 0;
+      const end = start + m[0].length;
+      if (isNonMoney(m[1], "") || isNonMoney(m[2], segment.slice(end))) continue;
+      const a = tokenToK(m[1]);
+      const b = tokenToK(m[2]);
+      if (a == null || b == null) continue;
+      consider({ low: Math.min(a, b), high: Math.max(a, b), isRange: a !== b });
+      rest = rest.slice(0, start) + " ".repeat(m[0].length) + rest.slice(end);
+    }
+    for (const m of rest.matchAll(SINGLE_RE)) {
+      const after = rest.slice((m.index ?? 0) + m[0].length);
+      if (isNonMoney(m[0], after)) continue;
+      const k = tokenToK(m[0]);
+      if (k != null) consider({ low: k, high: k, isRange: false });
+    }
+  }
+  return best;
 }
 
 /**
- * Clean a free-text salary ask into a tight column form, dropping parenthetical
- * notes and trailing prose, and preferring an explicit range:
+ * Clean a free-text salary ask into a tight column form. Every amount counts,
+ * including ones in parentheses; the column shows the same figure askNumK sorts on:
  *   "$145,000-$160,000"                       → "$145–160k"
  *   "$112k (excluding $110-130k start range)" → "$112k"
+ *   "$90k (firm at $240,000)"                 → "$240k"
  *   "110-140k negotiable"                      → "$110–140k"
  *   "$130K"                                    → "$130k"
  * Falls back to a dash when nothing parseable remains.
@@ -110,48 +168,17 @@ function looksLikeYear(token: string): boolean {
 export function formatAsk(raw: string | null | undefined): string {
   if (!raw) return "—";
   if (/\b[mb]illion\b/i.test(raw)) return raw.trim();
-  // Drop parenthetical asides ("(excluding ...)") — they carry stray numbers.
-  const cleaned = raw.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
-  if (!cleaned || cleaned === "—") return "—";
-
-  const range = cleaned.match(RANGE_RE);
-  if (range) {
-    const a = tokenToK(range[1]);
-    const b = tokenToK(range[2]);
-    if (a != null && b != null) return `$${a}–${b}k`;
-  }
-
-  const tokens = cleaned.match(SINGLE_RE) ?? [];
-  for (const t of tokens) {
-    if (looksLikeYear(t)) continue;
-    const k = tokenToK(t);
-    if (k != null && k > 0) return `$${k}k`;
-  }
-  return "—";
+  const ask = parseAsk(raw);
+  if (!ask) return "—";
+  return ask.isRange ? `$${ask.low}–${ask.high}k` : `$${ask.low}k`;
 }
 
 /**
- * Sortable numeric ask in thousands, parsed with the same range/token rules as
- * formatAsk (a range sorts by its low end): "$145,000-$160,000" → 145,
- * "$130K" → 130, unparseable/unstated → 0.
+ * Sortable numeric ask in thousands, from the same parse as formatAsk (a range
+ * sorts by its low end): "$145,000-$160,000" → 145, "$130K" → 130,
+ * "$90k (firm at $240,000)" → 240, unparseable/unstated → 0.
  */
 export function askNumK(raw: string | null | undefined): number {
   if (!raw) return 0;
-  const cleaned = raw.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
-  if (!cleaned || cleaned === "—") return 0;
-
-  const range = cleaned.match(RANGE_RE);
-  if (range) {
-    const a = tokenToK(range[1]);
-    const b = tokenToK(range[2]);
-    if (a != null && b != null) return Math.min(a, b);
-  }
-
-  const tokens = cleaned.match(SINGLE_RE) ?? [];
-  for (const t of tokens) {
-    if (looksLikeYear(t)) continue;
-    const k = tokenToK(t);
-    if (k != null && k > 0) return k;
-  }
-  return 0;
+  return parseAsk(raw)?.low ?? 0;
 }
