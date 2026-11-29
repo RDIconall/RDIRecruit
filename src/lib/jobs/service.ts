@@ -1,9 +1,6 @@
 import { cache } from "react";
 import { hasSupabase, hasWorkable } from "../env";
 import { getServiceSupabase } from "../supabase/server";
-import type { WorkableJob } from "../workable/client";
-import { getJob } from "../workable/client";
-
 export interface JobSummary {
   shortcode: string;
   title: string;
@@ -80,7 +77,14 @@ export const getPublishedJobs = cache(async (): Promise<JobSummary[]> => {
   return DEMO_JOBS;
 });
 
+/**
+ * Resolve a caller-supplied job code to a job the app already knows (stored by
+ * sync, or in the published list). Never fetches or stores a job from Workable on
+ * the caller's behalf: an unknown code returns null, and callers must act on the
+ * returned `shortcode` rather than the value they were given.
+ */
 export async function getJobByShortcode(shortcode: string): Promise<JobSummary | null> {
+  if (!shortcode) return null;
   if (hasSupabase()) {
     const supabase = getServiceSupabase();
     const { data } = await supabase
@@ -100,21 +104,7 @@ export async function getJobByShortcode(shortcode: string): Promise<JobSummary |
   }
 
   const jobs = await getPublishedJobs();
-  const found = jobs.find((job) => job.shortcode === shortcode);
-  if (found) return found;
-
-  if (hasWorkable()) {
-    try {
-      const job = await getJob(shortcode);
-      const { upsertJob } = await import("../sync/workable-sync");
-      await upsertJob(job);
-      return mapWorkableJob(job);
-    } catch {
-      return null;
-    }
-  }
-
-  return null;
+  return jobs.find((job) => job.shortcode === shortcode) ?? null;
 }
 
 export async function resolveActiveJobShortcode(
@@ -126,14 +116,4 @@ export async function resolveActiveJobShortcode(
     return requested;
   }
   return jobs[0]!.shortcode;
-}
-
-function mapWorkableJob(job: WorkableJob): JobSummary {
-  return {
-    shortcode: job.shortcode,
-    title: job.title,
-    status: job.state,
-    department: job.department,
-    location: job.location?.location_str,
-  };
 }

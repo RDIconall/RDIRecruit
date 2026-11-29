@@ -10,6 +10,7 @@ import {
   moveCandidateStage,
 } from "@/lib/workable/client";
 import { upsertOverlay } from "@/lib/data/overlay";
+import { getJobByShortcode } from "@/lib/jobs/service";
 import { enqueueWorkableWrite } from "@/lib/workable/write-queue";
 import { hasSupabase, hasWorkable } from "@/lib/env";
 
@@ -42,8 +43,11 @@ export async function advanceCandidate(input: {
 }) {
   await requireAuth();
   if (!hasWorkable()) return { ok: false, error: "Workable not configured" };
+  const job = await getJobByShortcode(input.jobShortcode);
+  if (!job) return { ok: false, error: "Unknown job" };
+  const jobShortcode = job.shortcode;
 
-  const stages = await listStages(input.jobShortcode);
+  const stages = await listStages(jobShortcode);
   const currentIndex = stages.findIndex((s) => s.slug === input.currentStage);
   const nextStage =
     input.targetStage ??
@@ -64,9 +68,9 @@ export async function advanceCandidate(input: {
       );
       if (hasSupabase()) {
         const { getCandidate } = await import("@/lib/workable/client");
-        const updated = await getCandidate(input.jobShortcode, input.candidateId);
+        const updated = await getCandidate(jobShortcode, input.candidateId);
         const { upsertCandidateFromWorkable } = await import("@/lib/sync/workable-sync");
-        await upsertCandidateFromWorkable(updated, input.jobShortcode, { analyze: false });
+        await upsertCandidateFromWorkable(updated, jobShortcode, { analyze: false });
       }
     });
   } catch (error) {
@@ -108,17 +112,19 @@ export async function denyCandidate(input: {
   await requireAuth();
   if (!hasWorkable()) return { ok: false, error: "Workable not configured" };
 
+  const job = await getJobByShortcode(input.jobShortcode);
+
   // Best-effort Workable propagation; the local overlay below is the source of
   // truth and is written regardless of whether the Workable write succeeds/skips.
   try {
     await enqueueWorkableWrite(async () => {
       await disqualifyCandidate(input.candidateId, input.reason ?? "Not a fit at this time");
-      if (hasSupabase()) {
+      if (hasSupabase() && job) {
         try {
           const { getCandidate } = await import("@/lib/workable/client");
-          const updated = await getCandidate(input.jobShortcode, input.candidateId);
+          const updated = await getCandidate(job.shortcode, input.candidateId);
           const { upsertCandidateFromWorkable } = await import("@/lib/sync/workable-sync");
-          await upsertCandidateFromWorkable(updated, input.jobShortcode, { analyze: false });
+          await upsertCandidateFromWorkable(updated, job.shortcode, { analyze: false });
         } catch (mirrorError) {
           console.warn(`Workable status mirror skipped for ${input.candidateId}`, mirrorError);
         }

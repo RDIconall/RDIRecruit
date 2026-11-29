@@ -640,13 +640,17 @@ async function buildCrossRolePool(
   };
 }
 
-export async function loadTriagePool(jobShortcode: string): Promise<TriagePool> {
-  if (jobShortcode === CROSS_ROLE_SHORTCODE) return loadCrossRolePool();
+export async function loadTriagePool(requestedShortcode: string): Promise<TriagePool> {
+  if (requestedShortcode === CROSS_ROLE_SHORTCODE) return loadCrossRolePool();
 
   const jobSummaries = await getPublishedJobs();
   const jobs = withCrossRoleOption(jobSummaries.map((j) => ({ shortcode: j.shortcode, title: j.title })));
-  const jobMeta = await getJobByShortcode(jobShortcode);
-  const title = jobMeta?.title ?? jobShortcode;
+  // The requested code comes from the query string. Only a job the app already
+  // knows is loaded, and everything below acts on that job's stored shortcode.
+  const jobMeta = await getJobByShortcode(requestedShortcode);
+  if (!jobMeta) return emptyPool(requestedShortcode, jobs, requestedShortcode);
+  const jobShortcode = jobMeta.shortcode;
+  const title = jobMeta.title;
   const [rubric, methodology, stages] = await Promise.all([
     getJobRubric(jobShortcode),
     getMethodDoc(),
