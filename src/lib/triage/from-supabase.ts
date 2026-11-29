@@ -988,15 +988,48 @@ function valueReadFrom(input: MapInput, decision: Decision, answers: VerdictRead
   };
 }
 
-/** Total years of experience, from the earliest parsed role start to now. */
-function experienceFrom(application: ApplicationLite | null, ro: RoAssessmentRow | null): string {
-  const years: number[] = [];
-  for (const e of application?.parsed_experience ?? []) {
-    const m = String(e.start ?? "").match(/\d{4}/);
-    if (m) years.push(Number(m[0]));
+// Earliest start year counted toward experience. Start dates are applicant-supplied
+// (Workable form / résumé), so anything outside [CAREER_START_YEAR, this year] is noise.
+const CAREER_START_YEAR = 1970;
+
+function yearIn(value: string | null | undefined): number | null {
+  const m = String(value ?? "").match(/\d{4}/);
+  return m ? Number(m[0]) : null;
+}
+
+/**
+ * Whole years covered by the dated roles. Each role spans start year → end year (this
+ * year when current or open-ended); overlapping roles are merged so concurrent entries
+ * never count the same year twice.
+ */
+function datedRoleYears(entries: ParsedExperienceEntry[]): number {
+  const now = new Date().getFullYear();
+  const spans: Array<[number, number]> = [];
+  for (const e of entries) {
+    const start = yearIn(e.start);
+    if (start == null || start < CAREER_START_YEAR || start > now) continue;
+    const end = e.current || !e.end ? now : yearIn(e.end);
+    if (end == null) continue;
+    const clampedEnd = Math.min(end, now);
+    if (clampedEnd <= start) continue;
+    spans.push([start, clampedEnd]);
   }
-  if (years.length) {
-    const span = new Date().getFullYear() - Math.min(...years);
+  spans.sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let coveredTo = -Infinity;
+  for (const [start, end] of spans) {
+    if (end <= coveredTo) continue;
+    total += end - Math.max(start, coveredTo);
+    coveredTo = end;
+  }
+  return total;
+}
+
+/** Total years of experience across the applicant's dated roles. */
+function experienceFrom(application: ApplicationLite | null, ro: RoAssessmentRow | null): string {
+  const entries = application?.parsed_experience ?? [];
+  if (entries.length) {
+    const span = datedRoleYears(entries);
     if (span >= 30) return "30+ yr";
     if (span > 0) return `${span} yr`;
   }
