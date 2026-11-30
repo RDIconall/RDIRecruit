@@ -463,20 +463,100 @@ function coverFromApplication(coverLetter: string | null): Candidate["cover"] {
   return { hasLetter: true, lines };
 }
 
-// Tokens candidates type to skip a question without leaving it blank.
-const REFUSAL_TOKENS = new Set([
-  "na", "none", "nil", "null", "no answer", "no comment", "idk", "tbd",
-  "x", "xx", "xxx", "skip", "see resume", "see cv",
+// Phrases candidates type to skip a question without leaving it blank.
+const REFUSAL_STEMS: string[][] = [
+  ["na"], ["not", "applicable"], ["not", "relevant"], ["no", "answer"],
+  ["no", "comment"], ["no", "comments"], ["prefer", "not", "to", "say"],
+  ["prefer", "not", "to", "answer"], ["rather", "not", "say"],
+];
+// Words that are also ordinary answer words, so they count only as the opening
+// word of a short answer ("none provided", "skip this"), not anywhere in it.
+const REFUSAL_LEADS = new Set([
+  "none", "nil", "null", "nothing", "idk", "tbd", "x", "xx", "xxx", "skip", "pass",
 ]);
+// "see resume", "refer to my attached CV", "on my LinkedIn": a pointer at
+// another document instead of an answer.
+const DOC_WORDS = new Set(["resume", "cv", "linkedin", "portfolio", "attachment"]);
+const POINTER_VERBS = new Set(["see", "refer", "check", "view", "look", "review", "read"]);
+const POINTER_WORDS = new Set([
+  ...POINTER_VERBS, "in", "on", "per", "attached", "enclosed", "uploaded", "listed",
+]);
+// Courtesy and function words that add nothing to a placeholder.
+const FILLER_WORDS = new Set([
+  "a", "an", "the", "my", "this", "that", "it", "its", "is", "are", "be", "will",
+  "to", "for", "of", "at", "as", "and", "or", "here", "there", "me", "i", "im",
+  "please", "pls", "plz", "kindly", "thanks", "thank", "thankyou", "thx", "ty",
+  "you", "sorry", "really", "just", "ok", "okay", "so", "much", "hi", "hello",
+  "question", "answer", "details", "info", "information", "all",
+]);
+// Longer than this is a real attempt, whatever words it contains.
+const MAX_PLACEHOLDER_WORDS = 12;
+// Words beyond the placeholder and filler that a short answer may carry when
+// the placeholder does not open it ("none provided", "honestly n/a").
+const MAX_PLACEHOLDER_EXTRA = 2;
 
-/** True when an answer is a dash / placeholder rather than a real attempt. */
+function answerTokens(value: string): string[] {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\bn\s*[/.\\]\s*a\b/g, "na")
+    .replace(/['’`]/g, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+function stemAt(tokens: string[], stem: string[], at: number): boolean {
+  return stem.every((w, i) => tokens[at + i] === w);
+}
+
+interface Placeholder {
+  span: Set<number>;
+  /** An unambiguous refusal is the answer's first real word. */
+  opens: boolean;
+}
+
+function findPlaceholder(tokens: string[]): Placeholder | null {
+  const lead = tokens.findIndex((w) => !FILLER_WORDS.has(w));
+  if (lead < 0) return null;
+  for (const stem of REFUSAL_STEMS) {
+    for (let at = 0; at + stem.length <= tokens.length; at++) {
+      if (stemAt(tokens, stem, at)) {
+        return { span: new Set(stem.map((_, i) => at + i)), opens: at === lead };
+      }
+    }
+  }
+  if (tokens.some((w) => DOC_WORDS.has(w)) && tokens.some((w) => POINTER_WORDS.has(w))) {
+    const span = new Set<number>();
+    tokens.forEach((w, i) => {
+      if (DOC_WORDS.has(w) || POINTER_WORDS.has(w)) span.add(i);
+    });
+    let next = lead + 1;
+    while (next < tokens.length && (FILLER_WORDS.has(tokens[next]!) || POINTER_WORDS.has(tokens[next]!))) {
+      next++;
+    }
+    const opens = POINTER_VERBS.has(tokens[lead]!) && DOC_WORDS.has(tokens[next] ?? "");
+    return { span, opens };
+  }
+  if (REFUSAL_LEADS.has(tokens[lead]!)) return { span: new Set([lead]), opens: false };
+  return null;
+}
+
+/**
+ * True when an answer is a dash / placeholder rather than a real attempt: empty
+ * after normalization, or a short answer that opens with a refusal ("not
+ * applicable, thanks", "see resume") or carries one plus at most a couple of
+ * other words ("none provided", "honestly n/a").
+ */
 function looksRefused(value: string): boolean {
-  const t = value.trim().toLowerCase();
-  if (!t) return true;
-  // Pure punctuation: "-", "--", ".", "…", "_", "*", "/", "?" and the like.
-  if (/^[\s\-–—_.*/\\?!,…]+$/.test(t)) return true;
-  const words = t.replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
-  return REFUSAL_TOKENS.has(words);
+  const tokens = answerTokens(value);
+  if (!tokens.length) return true;
+  if (tokens.length > MAX_PLACEHOLDER_WORDS) return false;
+  const found = findPlaceholder(tokens);
+  if (!found) return false;
+  if (found.opens) return true;
+  const extra = tokens.filter((w, i) => !found.span.has(i) && !FILLER_WORDS.has(w));
+  return extra.length <= MAX_PLACEHOLDER_EXTRA;
 }
 
 /**
