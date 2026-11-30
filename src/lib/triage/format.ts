@@ -18,7 +18,15 @@ const US_STATES: Record<string, string> = {
 };
 const STATE_CODES = new Set(Object.values(US_STATES));
 const COUNTRY_NOISE = new Set(["usa", "us", "u.s.", "u.s.a.", "united states", "united states of america"]);
-const STREET_RE = /\d|\b(st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|apt|suite|ste|unit|hwy|highway|ct|court|pl|place|pkwy|parkway|fl|floor)\b/i;
+/**
+ * A comma part is a street/unit line only when it carries a number (house number,
+ * "Apt 5", "Suite 200", "PO Box 12"). Street words alone can't decide it: "St",
+ * "Dr", "Ct", "Court", "Place" also open or close real city names (St. Louis,
+ * Dr. Phillips, West Ct, Washington Court House, La Place).
+ */
+function isStreetLine(part: string): boolean {
+  return /\d/.test(part);
+}
 
 /** Resolve a location part to a 2-letter state code, or null if it isn't a state. */
 function toStateCode(part: string): string | null {
@@ -65,7 +73,7 @@ export function cityState(raw: string | null | undefined): string {
   if (stateCode && stateIdx >= 0) {
     // City is the part just before the state, unless that part is a street line.
     for (let i = stateIdx - 1; i >= 0; i--) {
-      if (!STREET_RE.test(parts[i])) return `${parts[i]}, ${stateCode}`;
+      if (!isStreetLine(parts[i])) return `${parts[i]}, ${stateCode}`;
     }
     // No usable city → show the full state name for readability.
     const full = Object.keys(US_STATES).find((k) => US_STATES[k] === stateCode);
@@ -73,7 +81,7 @@ export function cityState(raw: string | null | undefined): string {
   }
 
   // No state found: return the first non-street token (e.g. "Remote", "London").
-  const city = parts.find((p) => !STREET_RE.test(p));
+  const city = parts.find((p) => !isStreetLine(p));
   return city ?? parts[parts.length - 1];
 }
 
