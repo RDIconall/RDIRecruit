@@ -1,6 +1,7 @@
 import { promises as fs } from "fs";
 import path from "path";
-import { getBuiltinSeatRubric, seatRubricMarkdown } from "../rubric/seat-rubrics";
+import { EXECUTIVE_ASSISTANT_TITLES } from "../rubric/ea-template";
+import { getBuiltinSeatRubric, normalizeJobTitle, seatRubricMarkdown } from "../rubric/seat-rubrics";
 
 /**
  * The docs/ folder is the canonical source for the markdown the grader reads:
@@ -11,19 +12,23 @@ const DOCS_DIR = path.join(process.cwd(), "docs");
 
 export const METHOD_DOC_FILE = "RDI_How_We_Evaluate.md";
 
-/** Job rubric files keyed by the title tokens that should resolve to them. */
-const RUBRIC_FILES: Array<{ file: string; match: RegExp }> = [
+/**
+ * Job rubric files keyed by the full posting titles they were written for. A
+ * title selects a file only when it equals one of these whole; any other posting
+ * needs a rubric saved in-app before it is graded against a seat.
+ */
+const RUBRIC_FILES: Array<{ file: string; titles: string[] }> = [
   {
     file: "RDI_Senior_Controller_Candidate_Grading_Rubric_COMPLETE_v2.md",
-    match: /controller|finance|accounting/i,
+    titles: ["Senior Controller"],
   },
   {
     file: "RDI_Executive_Assistant_Candidate_Grading_Rubric_COMPLETE_v2.md",
-    match: /executive assistant|\bea\b|assistant/i,
+    titles: EXECUTIVE_ASSISTANT_TITLES,
   },
   {
     file: "RDI_Principal_CRA_Monitoring_Standards_Training_Rubric_COMPLETE_v2.md",
-    match: /principal|\bcra\b|monitoring standards|clinical research associate/i,
+    titles: ["Principal CRA", "Principal CRA - Monitoring Standards & Training"],
   },
 ];
 
@@ -54,8 +59,9 @@ export async function getSeedRubricForJob(
   const builtin = getBuiltinSeatRubric({ shortcode, title });
   if (builtin) return seatRubricMarkdown(builtin);
 
-  if (!title) return null;
-  const entry = RUBRIC_FILES.find((r) => r.match.test(title));
+  const wanted = normalizeJobTitle(title);
+  if (!wanted) return null;
+  const entry = RUBRIC_FILES.find((r) => r.titles.some((t) => normalizeJobTitle(t) === wanted));
   if (!entry) return null;
   return readDoc(entry.file);
 }
