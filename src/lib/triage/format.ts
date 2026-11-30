@@ -89,13 +89,61 @@ function tokenToK(token: string): number | null {
   return Math.round(n);
 }
 
-const MONEY_TOKEN = "\\$?\\s*[\\d,]+(?:\\.\\d+)?\\s*[kK]?";
-const RANGE_RE = new RegExp(`(${MONEY_TOKEN})\\s*(?:-|–|—|to)\\s*(${MONEY_TOKEN})`, "i");
-const SINGLE_RE = new RegExp(`\\$?\\s*[\\d,]+(?:\\.\\d+)?\\s*[kK]?`, "g");
+const MONEY_TOKEN_RE = /\$?\s*[\d,]+(?:\.\d+)?\s*[kK]?/g;
+const RANGE_SEP_RE = /^\s*(?:-|–|—|to)\s*$/i;
 
 /** True for a bare 4-digit year-looking number (no $ / k) — keeps "2019" out of salaries. */
 function looksLikeYear(token: string): boolean {
-  return /^\s*(19|20)\d{2}\s*$/.test(token) && !/[$k]/i.test(token);
+  if (/[$k]/i.test(token)) return false;
+  return /^(19|20)\d{2}$/.test(token.replace(/^[\s,]+|[\s,]+$/g, ""));
+}
+
+/** Bare two-digit tail of a short year span ("2018-24"). */
+function looksLikeShortYear(token: string): boolean {
+  if (/[$k]/i.test(token)) return false;
+  return /^\d{2}$/.test(token.replace(/^[\s,]+|[\s,]+$/g, ""));
+}
+
+type AskToken = { k: number | null; year: boolean; start: number; end: number };
+type ParsedAsk = { range: [number, number] } | { single: number } | null;
+
+/**
+ * Shared range/token parser for formatAsk and askNumK. A range whose endpoint is
+ * a calendar year ("2018-2024", "2018-150k") is never a salary: it is skipped and
+ * scanning continues for a later money range, then a single non-year amount.
+ */
+function parseAsk(cleaned: string): ParsedAsk {
+  const tokens: AskToken[] = [];
+  for (const m of cleaned.matchAll(MONEY_TOKEN_RE)) {
+    if (!/\d/.test(m[0])) continue;
+    tokens.push({
+      k: tokenToK(m[0]),
+      year: looksLikeYear(m[0]),
+      start: m.index,
+      end: m.index + m[0].length,
+    });
+  }
+  const isRange = (i: number) =>
+    i + 1 < tokens.length && RANGE_SEP_RE.test(cleaned.slice(tokens[i].end, tokens[i + 1].start));
+
+  const yearSpanTail = new Set<number>();
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    if (!isRange(i)) continue;
+    const a = tokens[i];
+    const b = tokens[i + 1];
+    if (a.year || b.year) {
+      if (a.year && !b.year && looksLikeShortYear(cleaned.slice(b.start, b.end))) yearSpanTail.add(i + 1);
+      continue;
+    }
+    if (a.k != null && b.k != null) return { range: [a.k, b.k] };
+  }
+
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.year || yearSpanTail.has(i)) continue;
+    if (t.k != null && t.k > 0) return { single: t.k };
+  }
+  return null;
 }
 
 /**
@@ -114,20 +162,9 @@ export function formatAsk(raw: string | null | undefined): string {
   const cleaned = raw.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
   if (!cleaned || cleaned === "—") return "—";
 
-  const range = cleaned.match(RANGE_RE);
-  if (range) {
-    const a = tokenToK(range[1]);
-    const b = tokenToK(range[2]);
-    if (a != null && b != null) return `$${a}–${b}k`;
-  }
-
-  const tokens = cleaned.match(SINGLE_RE) ?? [];
-  for (const t of tokens) {
-    if (looksLikeYear(t)) continue;
-    const k = tokenToK(t);
-    if (k != null && k > 0) return `$${k}k`;
-  }
-  return "—";
+  const ask = parseAsk(cleaned);
+  if (!ask) return "—";
+  return "range" in ask ? `$${ask.range[0]}–${ask.range[1]}k` : `$${ask.single}k`;
 }
 
 /**
@@ -140,18 +177,7 @@ export function askNumK(raw: string | null | undefined): number {
   const cleaned = raw.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
   if (!cleaned || cleaned === "—") return 0;
 
-  const range = cleaned.match(RANGE_RE);
-  if (range) {
-    const a = tokenToK(range[1]);
-    const b = tokenToK(range[2]);
-    if (a != null && b != null) return Math.min(a, b);
-  }
-
-  const tokens = cleaned.match(SINGLE_RE) ?? [];
-  for (const t of tokens) {
-    if (looksLikeYear(t)) continue;
-    const k = tokenToK(t);
-    if (k != null && k > 0) return k;
-  }
-  return 0;
+  const ask = parseAsk(cleaned);
+  if (!ask) return 0;
+  return "range" in ask ? Math.min(...ask.range) : ask.single;
 }
