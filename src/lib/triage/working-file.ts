@@ -140,7 +140,7 @@ export function renderCandidateMaterials(c: Candidate): string {
 
   if (c.answers?.length) {
     const body = c.answers
-      .filter((a) => (a.q || a.a) && (a.a || "").trim())
+      .filter((a) => !a.unmatched && (a.q || a.a) && (a.a || "").trim())
       .map((a) => `**Q: ${a.q || "Application question"}**\n${a.a}`)
       .join("\n\n");
     if (body.trim()) sections.push(`## Application answers (verbatim)\n\n${cap(body, ANSWERS_CAP)}`);

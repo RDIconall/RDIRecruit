@@ -75,7 +75,8 @@ function reviewedList(c: Candidate, activityCount: number): string[] {
   const out: string[] = [];
   if (c.resume?.hasResume) out.push(c.resume.roles.length ? `Résumé — ${c.resume.roles.length} roles` : "Résumé");
   if (c.cover?.hasLetter) out.push("Cover letter");
-  if (c.answers?.length) out.push(`${c.answers.length} application ${c.answers.length === 1 ? "answer" : "answers"}`);
+  const answerCount = (c.answers ?? []).filter((a) => !a.unmatched).length;
+  if (answerCount) out.push(`${answerCount} application ${answerCount === 1 ? "answer" : "answers"}`);
   if (c.salary && c.salary !== "—") out.push(`Stated salary — ${c.salary}`);
   out.push(`Logistics — ${c.logistics.location || "—"}`);
   const interviews = (c.fireflies ?? []).filter((f) => f.transcript?.trim()).length;
@@ -392,6 +393,7 @@ export function CandidateDossier({ wsApi, activeId, openPool, stages }: Props) {
         return out;
       })();
   const appParas = paras(c.assessment?.application);
+  const gradedAnswerCount = c.answers.filter((a) => !a.unmatched).length;
   const commuteText = c.assessment?.commute || c.logistics.read || c.logistics.likelihood || "";
 
   const regenerate = () => wsApi.updateAssessment(id);
@@ -854,7 +856,7 @@ export function CandidateDossier({ wsApi, activeId, openPool, stages }: Props) {
         )}
         <div style={{ marginTop: 6 }}>
           <FactLine k="Target salary" v={`${c.salary}${c.askNote ? ` — ${c.askNote}` : ""}`} />
-          <FactLine k="Answers" v={`${c.answersRead.label}${c.answers.length ? ` · graded from ${c.answers.length} ${c.answers.length === 1 ? "answer" : "answers"}` : ""}`} />
+          <FactLine k="Answers" v={`${c.answersRead.label}${gradedAnswerCount ? ` · graded from ${gradedAnswerCount} ${gradedAnswerCount === 1 ? "answer" : "answers"}` : ""}`} />
           <FactLine k="Cover letter" v={c.cover.hasLetter ? `On file — ${c.cover.lines.length} ${c.cover.lines.length === 1 ? "paragraph" : "paragraphs"}` : "None submitted"} />
           <FactLine k="Against the spec" v={c.specRead.label} />
         </div>

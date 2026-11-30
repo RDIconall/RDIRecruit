@@ -295,9 +295,9 @@ export interface VerificationPayload {
 export interface AnswerGradePayload {
   question: string;
   /**
-   * The answer text, only present on rows written before the evaluator stopped
-   * echoing answers back verbatim. Current rows key off `question` and the text is
-   * joined from `applications.answers` at read time.
+   * Legacy echo of the answer text on older rows. Never displayed or graded: the
+   * text shown is always joined from `applications.answers` by `question` at read
+   * time, because a model-written copy may not be what the applicant submitted.
    */
   answer?: string;
   verdict: AnswerVerdict;

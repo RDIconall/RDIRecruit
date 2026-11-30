@@ -259,6 +259,8 @@ export interface AnswerRow {
   present?: string[];
   /** Raw evaluator verdict when available (OWNED / SURFACE / EVASIVE / AI). */
   verdict?: "AI" | "OWNED" | "SURFACE" | "EVASIVE";
+  /** A grade whose question matched no stored application answer; `a` is a notice, not applicant text. */
+  unmatched?: boolean;
 }
 
 export interface LogisticsSignal {

@@ -165,7 +165,7 @@ function hasRejectEvidence(input: MapInput, total: number): boolean {
   const integrity = (input.evals.dig?.integrity ?? "").toLowerCase();
   if (integrity.startsWith("material")) return true;
   if (refusedToAnswerFrom(input.application, input.evals.answerGrades)) return true;
-  const answers = summarizeAnswerGrades(input.evals.answerGrades);
+  const answers = summarizeAnswerGrades(matchedAnswerGrades(input.application, input.evals.answerGrades));
   return total < 55 && answers.level === "weak";
 }
 
@@ -272,12 +272,13 @@ function demotionNoteFor(tenure: TenureStability, bar: InterviewBar): string {
 }
 
 function interviewBarFor(input: MapInput): InterviewBar {
+  const matched = matchedAnswerGrades(input.application, input.evals.answerGrades);
   return assessInterviewBar({
     total: input.score?.total ?? null,
-    answersLevel: summarizeAnswerGrades(input.evals.answerGrades).level,
+    answersLevel: summarizeAnswerGrades(matched).level,
     refusedToAnswer: refusedToAnswerFrom(input.application, input.evals.answerGrades),
     hasLiveEvidence: input.interviewEvidence.some((e) => (e.transcript ?? "").trim().length > 0),
-    unsupportedExpertise: hasMaterialSyntheticExpertise(input.evals.answerGrades),
+    unsupportedExpertise: hasMaterialSyntheticExpertise(matched),
   });
 }
 
@@ -496,8 +497,7 @@ export function refusedToAnswerFrom(
     }
   }
   if (!values.length && grades.length) {
-    const resolve = answerTextResolver(application);
-    values.push(...grades.map((g) => resolve(g) ?? ""));
+    values.push(...bindAnswerGrades(application, grades).map((b) => b.answer ?? ""));
   }
   if (!values.length) return false;
   const refused = values.filter(looksRefused).length;
@@ -519,17 +519,27 @@ function answerKey(question: string): string {
     .trim();
 }
 
+interface BoundAnswerGrade {
+  grade: AnswerGradePayload;
+  /** The applicant's stored answer for this grade, or undefined when the grade is unmatched. */
+  answer: string | undefined;
+  /** Set when an earlier grade already claimed the same stored answer. */
+  duplicate?: boolean;
+}
+
 /**
- * Resolve each grade's answer text from `applications.answers`.
+ * Join each grade to the answer stored in `applications.answers` by question key.
  *
- * The evaluator used to echo every answer back verbatim inside its JSON, which
- * meant paying output-token rates to copy text already sitting in Supabase. It now
- * returns only the question key, so we join here. Grades written before that
- * change still carry `answer`, and that is the fallback when no key matches.
+ * The grade's own `answer` field is never read: it is model output, and the
+ * applicant controls the résumé and answers the model reads, so it can carry text
+ * the applicant never submitted. A grade whose question matches no stored answer
+ * — or whose stored answer an earlier grade already claimed — is unmatched: it has
+ * no answer text and must not count toward any answers read.
  */
-function answerTextResolver(
+function bindAnswerGrades(
   application: ApplicationLite | null,
-): (grade: AnswerGradePayload) => string | undefined {
+  grades: AnswerGradePayload[],
+): BoundAnswerGrade[] {
   const raw = application?.answers;
   const byKey = new Map<string, string>();
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -537,14 +547,26 @@ function answerTextResolver(
       if (typeof v === "string" && v.trim()) byKey.set(answerKey(q), v);
     }
   }
-  return (grade) => {
-    const question = (grade.question ?? "").trim();
-    if (question) {
-      const exact = byKey.get(answerKey(question));
-      if (exact) return exact;
-    }
-    return grade.answer?.trim() || undefined;
-  };
+  const claimed = new Set<string>();
+  return grades.map((grade) => {
+    const question = typeof grade.question === "string" ? grade.question.trim() : "";
+    const key = question ? answerKey(question) : "";
+    const stored = key ? byKey.get(key) : undefined;
+    if (stored === undefined) return { grade, answer: undefined };
+    if (claimed.has(key)) return { grade, answer: undefined, duplicate: true };
+    claimed.add(key);
+    return { grade, answer: stored };
+  });
+}
+
+/** Grades bound to a stored application answer — the only ones that may shape a read. */
+function matchedAnswerGrades(
+  application: ApplicationLite | null,
+  grades: AnswerGradePayload[],
+): AnswerGradePayload[] {
+  return bindAnswerGrades(application, grades)
+    .filter((b) => b.answer !== undefined)
+    .map((b) => b.grade);
 }
 
 function answersFrom(
@@ -552,8 +574,17 @@ function answersFrom(
   application: ApplicationLite | null,
 ): AnswerRow[] {
   if (grades.length) {
-    const resolve = answerTextResolver(application);
-    return grades.map((g) => {
+    return bindAnswerGrades(application, grades).map(({ grade: g, answer, duplicate }) => {
+      if (answer === undefined) {
+        return {
+          q: (typeof g.question === "string" && g.question.trim()) || "Application answer",
+          a: duplicate
+            ? "Unmatched — this question is already graded against the applicant's answer."
+            : "Unmatched — no answer on the application matches this question.",
+          kind: "thin" as const,
+          unmatched: true,
+        };
+      }
       const verdict = verdictOf(g.verdict);
       // Only OWNED answers may carry concept chips — SURFACE "procedural logic"
       // lists were inflating weak answers into looking demonstrated.
@@ -563,7 +594,7 @@ function answersFrom(
           : undefined;
       return {
         q: g.question || "Application answer",
-        a: resolve(g) || "—",
+        a: answer,
         comment: [g.note, g.provenanceNote].filter(Boolean).join(" ") || undefined,
         present: present?.length ? present : undefined,
         verdict,
@@ -680,7 +711,7 @@ function cutFieldsFor(input: MapInput): Pick<Candidate, "cutGroup" | "cutReason"
   const gapCount = input.narrative.filter((s) => s.type === "gap").length;
   const roleCount = input.narrative.filter((s) => s.type === "role").length;
   const hasCover = Boolean(input.application?.cover_letter?.trim());
-  const answerCount = input.evals.answerGrades.length;
+  const answerCount = matchedAnswerGrades(input.application, input.evals.answerGrades).length;
   const reviewerHardNo = latestReviewerKind(input.corrections) === "lara";
 
   // #1: a human/overlay disqualification (or a reviewer "hard no") that is NOT a
@@ -1056,7 +1087,7 @@ export function mapCandidate(input: MapInput): Candidate {
 
   const answersRead = refusedToAnswer
     ? { label: "Blank", level: "weak" as const }
-    : answersReadFrom(input.evals.answerGrades);
+    : answersReadFrom(matchedAnswerGrades(input.application, input.evals.answerGrades));
   const specRead = specReadFrom(input, decision);
   let value = valueReadFrom(input, decision, answersRead, specRead);
 

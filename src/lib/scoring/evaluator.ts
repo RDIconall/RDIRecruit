@@ -1058,11 +1058,9 @@ function normalizeAnswerGrades(values: unknown[]): AnswerGradePayload[] {
               ? "partial"
               : "low";
       return {
+        // No `answer`: the text is joined from applications.answers by question
+        // key at read time, and a model-volunteered copy is not the applicant's.
         question: typeof v.question === "string" ? v.question : "",
-        // Only kept if the model volunteered it. The text is joined from
-        // applications.answers by question key at read time, so persisting an
-        // empty string here would shadow that join.
-        ...(typeof v.answer === "string" && v.answer.trim() ? { answer: v.answer } : {}),
         verdict,
         answerQuality,
         answerProvenance,
