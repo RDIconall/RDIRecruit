@@ -15,7 +15,8 @@ export interface BuiltinSeatRubric {
   dimensions: SeatDimension[];
   gates: string[];
   alternateSeatRules?: string[];
-  aliases: RegExp[];
+  /** Other full posting titles for this exact seat. Compared whole, never as substrings. */
+  titles?: string[];
   routingOnly?: boolean;
 }
 
@@ -41,7 +42,6 @@ export const BUILTIN_SEAT_RUBRICS: BuiltinSeatRubric[] = [
     title: "Head of Clinical Operations & Study Delivery",
     mission:
       "Take a difficult clinical study, diagnose the real constraint, recover delivery, and build the clinical operations system so routine CEO/COO intervention is no longer required.",
-    aliases: [/head of clinical/i, /head of clinical operations/i, /study delivery/i],
     dimensions: [
       dim("study_diagnosis_rescue", "Study diagnosis & rescue", 20, "Personally entered troubled studies, found the root constraint, changed the plan, and recovered enrollment/timeline/data/site/sample execution.", ["failing study inherited", "root constraint named", "personal decision/change", "measurable recovery"]),
       dim("end_to_end_delivery", "End-to-end clinical delivery ownership", 20, "Owned meaningful portions of protocol, startup, sites, enrollment, monitoring, samples, data, and closeout.", ["timelines", "budgets", "recruitment/sites/vendors", "samples/data/regulatory or quality interfaces"], 8),
@@ -68,7 +68,6 @@ export const BUILTIN_SEAT_RUBRICS: BuiltinSeatRubric[] = [
     title: "Proposal Manager - Study Design",
     mission:
       "Turn incomplete client information into a clinical study RDI can sell and deliver: scope, operating model, assumptions, economics, proposal, and follow-through to signature.",
-    aliases: [/proposal/i, /study design/i, /commercial scoping/i],
     dimensions: [
       dim("proposal_commercial_scoping", "Demonstrated proposal / commercial scoping ownership", 20, "Personally owned RFP/RFQ responses, SOWs, client proposals, budgets, bid defense, revisions, negotiation, or comparable project scoping.", ["RFP/RFQ/proposal ownership", "SOW/scope ownership", "bid defense/revisions/negotiation"]),
       dim("study_design_modeling", "Study design & operational modeling", 20, "Converts requirements into assumptions, sites, enrollment, recruitment, sample flow, testing workflow, timeline, staffing, and deliverables.", ["operational model", "site/enrollment/recruitment assumptions", "sample/testing/timeline/staffing model"]),
@@ -91,7 +90,6 @@ export const BUILTIN_SEAT_RUBRICS: BuiltinSeatRubric[] = [
     title: "Founding Product Engineer - Clinical Systems",
     mission:
       "Own the technical/product system RDI runs on: understand workflow, decide what to build, code it, ship it, operate it, and remain accountable when it fails.",
-    aliases: [/founding product engineer/i, /product engineer/i, /clinical systems engineer/i],
     dimensions: [
       dim("production_system_ownership", "Production system ownership", 25, "Owned consequential production systems with real users and reliability/data/financial/regulatory consequences after launch.", ["production ownership", "real users", "post-launch accountability", "consequential data/financial/regulatory/safety impact"], 1),
       dim("architecture_reliability", "Architecture + reliability", 20, "Evidence of architecture, testing, CI/CD, observability, incidents, migrations, distributed systems, error handling, and production debugging.", ["architecture", "testing/CI/CD", "observability/incidents", "migrations/root cause"]),
@@ -116,7 +114,6 @@ export const BUILTIN_SEAT_RUBRICS: BuiltinSeatRubric[] = [
     title: "Clinical Data Manager - Data Integrity & Investigation",
     mission:
       "Own the dataset that tells the true story of what happened in the study and investigate every material inconsistency to root cause.",
-    aliases: [/clinical data manager/i, /data integrity/i, /data management/i],
     dimensions: [
       dim("data_investigation_root_cause", "Data investigation / root cause", 25, "Personally chased anomalies, discordant results, outliers, drift, transcription/lineage errors, and determined why, not merely what.", ["anomaly/root-cause investigation", "discordance/outlier/drift", "personal diagnosis"]),
       dim("source_verification_reconciliation", "Source verification + reconciliation", 20, "Reconciles source, EDC, lab results, samples, demographics, visit dates, and external data.", ["source/EDC/lab/sample reconciliation", "query resolution", "traceability"]),
@@ -140,7 +137,7 @@ export const BUILTIN_SEAT_RUBRICS: BuiltinSeatRubric[] = [
     title: "Clinical Monitoring Standards Lead",
     mission:
       "Be the master of RDI's monitoring craft: personally capable of the work, able to teach it, inspect it, and build systems that keep every study audit-ready.",
-    aliases: [/monitoring standards/i, /principal cra/i, /clinical research associate/i, /clinical monitoring/i],
+    titles: ["Principal CRA - Monitoring Standards & Training"],
     dimensions: [
       dim("hands_on_monitoring", "Hands-on monitoring mastery", 25, "Actually monitored studies and can inspect consent, source, CRF, compliance, deviations, queries, reports, and site files.", ["monitoring performed personally", "source/consent/CRF/protocol/deviation inspection", "site file/report quality"]),
       dim("audit_readiness_systems", "Audit readiness / inspection systems", 20, "Maintained or built systems keeping multiple studies inspection-ready.", ["audit prep/inspection response", "TMF/site files/CAPA", "documentation completeness"]),
@@ -163,7 +160,6 @@ export const BUILTIN_SEAT_RUBRICS: BuiltinSeatRubric[] = [
     title: "Laboratory Director / Director of Laboratory Operations",
     mission:
       "Own RDI's clinical laboratory as an operating and technical system: quality, instruments, people, assay implementation, capacity, compliance, troubleshooting, and reliability.",
-    aliases: [/laboratory director/i, /lab operations/i, /clinical laboratory/i, /dabcc/i, /lc-ms/i],
     dimensions: [
       dim("lab_leadership", "Clinical laboratory leadership", 20, "Operated consequential clinical laboratory functions.", ["clinical lab operation", "lab leadership", "throughput responsibility"]),
       dim("technical_ivd_depth", "Technical / IVD / clinical chemistry depth", 20, "Can challenge methods, understand assay behavior, troubleshoot, and oversee technical work relevant to RDI's testing scope.", ["IVD/clinical chemistry", "assay behavior", "technical oversight"]),
@@ -186,7 +182,6 @@ export const BUILTIN_SEAT_RUBRICS: BuiltinSeatRubric[] = [
     title: "We are hiring across multiple roles",
     mission:
       "Routing and talent-pool entry point. Evaluate person quality, strongest demonstrated capabilities, and best matches against active RDI seats; do not invent a fake seat-fit score.",
-    aliases: [/multiple roles/i, /talent pool/i, /hiring across/i],
     routingOnly: true,
     dimensions: [
       dim("person_quality", "Person quality", 35, "Quality of demonstrated judgment, ownership, integrity, progression, and current capability.", ["demonstrated judgment", "ownership", "integrity", "progression"]),
@@ -211,8 +206,25 @@ export function getBuiltinSeatRubric(input: {
     const byCode = BUILTIN_SEAT_RUBRICS.find((r) => r.shortcode === shortcode);
     if (byCode) return byCode;
   }
-  const title = input.title ?? "";
-  return BUILTIN_SEAT_RUBRICS.find((r) => r.aliases.some((rx) => rx.test(title))) ?? null;
+  const title = normalizeJobTitle(input.title);
+  if (!title) return null;
+  return (
+    BUILTIN_SEAT_RUBRICS.find((r) =>
+      [r.title, ...(r.titles ?? [])].some((t) => normalizeJobTitle(t) === title),
+    ) ?? null
+  );
+}
+
+/**
+ * Canonical form for whole-title comparison: case, surrounding/repeated
+ * whitespace, and dash style are ignored; every word must still match.
+ */
+export function normalizeJobTitle(title: string | null | undefined): string {
+  return (title ?? "")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
 }
 
 export function dimensionsWeightTotal(dimensions: SeatDimension[]): number {

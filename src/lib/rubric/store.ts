@@ -2,8 +2,8 @@ import "server-only";
 import { hasSupabase } from "../env";
 import { getServiceSupabase } from "../supabase/server";
 import type { JobRubric } from "../triage/types";
-import { EA_RUBRIC_TEMPLATE } from "./ea-template";
-import { getBuiltinSeatRubric, seatRubricMarkdown } from "./seat-rubrics";
+import { EA_RUBRIC_TEMPLATE, EXECUTIVE_ASSISTANT_TITLES } from "./ea-template";
+import { getBuiltinSeatRubric, normalizeJobTitle, seatRubricMarkdown } from "./seat-rubrics";
 
 /** Very small HTML → text reducer for Workable job descriptions (which arrive as HTML). */
 function htmlToText(html: string | null | undefined): string {
@@ -23,9 +23,10 @@ function htmlToText(html: string | null | undefined): string {
     .trim();
 }
 
-/** True when a job title reads as an Executive Assistant role (seeds the EA rubric). */
+/** True when a job title is exactly an Executive Assistant posting (seeds the EA rubric). */
 function isExecutiveAssistant(title: string | null | undefined): boolean {
-  return /executive\s+assistant|\bEA\b/i.test(title ?? "");
+  const wanted = normalizeJobTitle(title);
+  return !!wanted && EXECUTIVE_ASSISTANT_TITLES.some((t) => normalizeJobTitle(t) === wanted);
 }
 
 interface JobRow {

@@ -1,9 +1,13 @@
-// Default RDI Executive Assistant grading rubric. Seeded for any job whose title
-// reads as an Executive Assistant role when no rubric has been saved yet. Editing
+// Default RDI Executive Assistant grading rubric. Seeded for a job whose title is
+// one of EXECUTIVE_ASSISTANT_TITLES when no rubric has been saved yet. Editing
 // + saving in the app persists a per-job override to job_rubrics.rubric_md, which
 // then takes precedence over this template.
 //
 // Source: RDI_Executive_Assistant_Candidate_Grading_Rubric_COMPLETE_v2.md
+
+/** Full posting titles this rubric is seeded for; compared whole, not as substrings. */
+export const EXECUTIVE_ASSISTANT_TITLES = ["Executive Assistant", "Executive Assistant to the CEO"];
+
 export const EA_RUBRIC_TEMPLATE = `# RDI Executive Assistant Candidate Grading Rubric
 
 ## Purpose
