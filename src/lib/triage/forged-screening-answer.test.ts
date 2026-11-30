@@ -351,6 +351,7 @@ test("a model answer with no stored screening text is not treated as the applica
   assert.equal(shown.includes(EMPTY_QUESTION_FABRICATION), false);
   assert.equal(shown.includes(MODEL_REWRITE), false);
   assert.notEqual(view.answersRead.level, "strong");
+  assert.equal(view.refusedToAnswer, true);
   const materials = renderCandidateMaterials(view);
   assert.equal(materials.includes(FABRICATED), false);
 });
