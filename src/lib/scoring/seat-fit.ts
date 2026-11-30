@@ -178,10 +178,24 @@ export function legacyCategoriesFromSeatTotal(
 }
 
 /**
- * Prefer seat-dimension totals, but never persist a number the model did not
- * actually produce. If most dimensions came back unmatched or unscored, summing
- * what remains understates the candidate badly — a single 4-point dimension
- * reads as a 4/100 reject. Fall back to the legacy total in that case.
+ * A seat grade is only usable when at least half of the rubric's dimensions
+ * came back scored above zero. Below that, the dimension sum understates the
+ * candidate and the model's category total is not graded against the seat
+ * rubric (and is steerable by applicant text), so the grade must be rejected
+ * and retried rather than totalled from either source.
+ */
+export function hasSeatDimensionCoverage(
+  dimensions: SeatDimension[],
+  dimensionScores: SeatDimensionScores,
+): boolean {
+  if (!dimensions.length) return false;
+  const scored = dimensions.filter((d) => (dimensionScores[d.key] ?? 0) > 0).length;
+  return scored >= Math.ceil(dimensions.length / 2);
+}
+
+/**
+ * Seat-dimension rubrics total the matched dimensions only; the legacy category
+ * total is used solely for legacy rubrics.
  */
 export function resolveSeatTotal(input: {
   schemaVersion: RubricSchemaVersion;
@@ -193,9 +207,6 @@ export function resolveSeatTotal(input: {
   if (input.schemaVersion !== "seat-dimensions-v2" || !input.dimensions.length) {
     return clamp(input.legacyTotal);
   }
-  const scored = input.dimensions.filter((d) => (input.dimensionScores[d.key] ?? 0) > 0).length;
-  const enoughCoverage = scored >= Math.ceil(input.dimensions.length / 2);
-  if (!enoughCoverage && input.legacyTotal > 0) return clamp(input.legacyTotal);
   return clamp(totalFromSeatDimensions(input.dimensionScores));
 }
 
