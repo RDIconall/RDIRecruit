@@ -14,6 +14,7 @@ import {
 import {
   applySeatGates,
   hasMaterialSyntheticExpertise,
+  hasSeatDimensionCoverage,
   legacyCategoriesFromSeatTotal,
   normalizeSeatDimensionScores,
   resolveSeatTotal,
@@ -81,7 +82,7 @@ test("critical dimension minimum caps below interview-first without deleting the
   assert.match(adjustment.capReasons.join("\n"), /critical minimum/i);
 });
 
-test("v2 totals fall back to legacy categories when seat dimensions are missing", () => {
+test("v2 totals never fall back to legacy categories when seat dimensions are missing", () => {
   const rubric = getBuiltinSeatRubric({ shortcode: HEAD_CLINICAL_OPS });
   assert.ok(rubric);
   const parsed = parseRubricMarkdown(seatRubricMarkdown(rubric));
@@ -92,7 +93,8 @@ test("v2 totals fall back to legacy categories when seat dimensions are missing"
     dimensionScores: empty,
     legacyTotal: 82,
   });
-  assert.equal(total, 82);
+  assert.equal(total, 0);
+  assert.equal(hasSeatDimensionCoverage(parsed.dimensions, empty), false);
 });
 
 test("dimension scores survive key drift from the model", () => {
@@ -122,13 +124,14 @@ test("dimension scores survive key drift from the model", () => {
   }
 });
 
-test("a mostly-unmatched model response falls back instead of scoring near zero", () => {
+test("a mostly-unmatched model response is rejected instead of keeping the legacy total", () => {
   const rubric = getBuiltinSeatRubric({ shortcode: HEAD_CLINICAL_OPS });
   assert.ok(rubric);
   const parsed = parseRubricMarkdown(seatRubricMarkdown(rubric));
 
-  // Only one of eight dimensions came back. Summing that alone reads as a 4/100
-  // candidate; the legacy total is the honest number to use.
+  // Only one of eight dimensions came back. That is not a seat grade: the
+  // evaluator rejects it for retry rather than persisting 4/100 or the
+  // unrubricked category total.
   const sparse = normalizeSeatDimensionScores(
     { builder_motivation_rdi_environment: 4 },
     parsed.dimensions,
@@ -139,7 +142,8 @@ test("a mostly-unmatched model response falls back instead of scoring near zero"
     dimensionScores: sparse,
     legacyTotal: 78,
   });
-  assert.equal(total, 78);
+  assert.equal(total, 4);
+  assert.equal(hasSeatDimensionCoverage(parsed.dimensions, sparse), false);
 });
 
 test("excellent likely-synthetic unsupported answer gets zero capability credit", () => {

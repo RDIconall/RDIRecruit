@@ -32,6 +32,7 @@ import { alternateSeatRubricBlock, isGenericMultiRoleShortcode } from "../rubric
 import type { AssessmentNarrative, CareerRead, RubricFit } from "../triage/types";
 import {
   applySeatGates,
+  hasSeatDimensionCoverage,
   legacyCategoriesFromSeatTotal,
   matchSeatDimensionScores,
   resolveSeatTotal,
@@ -639,7 +640,9 @@ export async function evaluateCandidateWithUsage(
     return { evaluation: heuristicEvaluate(input), usage };
   }
 
-  return { evaluation: normalize(parsed, input), usage };
+  // A seat read with too few dimensions scored is not a grade; flag it heuristic
+  // so the scorer skips persisting and retries.
+  return { evaluation: normalize(parsed, input) ?? heuristicEvaluate(input), usage };
 }
 
 export async function evaluateCandidate(input: EvaluatorInput): Promise<EvaluatorOutput> {
@@ -679,7 +682,8 @@ function clampCategories(
   return out;
 }
 
-function normalize(parsed: Partial<EvaluatorOutput>, input: EvaluatorInput): EvaluatorOutput {
+/** Returns null when the read cannot be graded against the active seat rubric. */
+function normalize(parsed: Partial<EvaluatorOutput>, input: EvaluatorInput): EvaluatorOutput | null {
   const legacyCategoryScores = clampCategories(parsed.categoryScores, input.weights);
   const stability = analyzeTenureStability(input.roles);
   // Deterministic tenure cap — LLM soft-balling short stints must not inflate the total.
@@ -700,6 +704,23 @@ function normalize(parsed: Partial<EvaluatorOutput>, input: EvaluatorInput): Eva
       ? matchSeatDimensionScores(parsed.seatDimensionScores, dimensions)
       : { scores: {}, matched: 0 };
   const seatDimensionScores = dimensionMatch.scores;
+  const usedDimensionTotal = rubricSchemaVersion === "seat-dimensions-v2";
+
+  if (usedDimensionTotal && dimensionMatch.matched < dimensions.length) {
+    gradeLog("score.dimensions.partial", {
+      name: input.name,
+      matched: dimensionMatch.matched,
+      expected: dimensions.length,
+    });
+  }
+  if (usedDimensionTotal && !hasSeatDimensionCoverage(dimensions, seatDimensionScores)) {
+    gradeLog("evaluator.sparse_dimensions", {
+      name: input.name,
+      matched: dimensionMatch.matched,
+      expected: dimensions.length,
+    });
+    return null;
+  }
 
   const legacyTotal = Object.values(legacyCategoryScores).reduce((sum, v) => sum + v, 0);
   const rawSeatTotal = resolveSeatTotal({
@@ -708,23 +729,11 @@ function normalize(parsed: Partial<EvaluatorOutput>, input: EvaluatorInput): Eva
     dimensionScores: seatDimensionScores,
     legacyTotal,
   });
-  // The dimension total already reflects tenure through the rubric's own
-  // dimensions, so only apply the deterministic cap when it is genuinely the
-  // dimension total being used (not the legacy fallback, which is capped above).
-  const usedDimensionTotal =
-    rubricSchemaVersion === "seat-dimensions-v2" && rawSeatTotal !== legacyTotal;
+  // The legacy category total is tenure-capped above; the dimension total gets
+  // the same deterministic cap applied here.
   const tenureAdjustedTotal = usedDimensionTotal
     ? Math.max(0, rawSeatTotal - (10 - capTenureCategoryScore(10, 10, stability)))
     : rawSeatTotal;
-
-  if (rubricSchemaVersion === "seat-dimensions-v2" && dimensionMatch.matched < dimensions.length) {
-    gradeLog("score.dimensions.partial", {
-      name: input.name,
-      matched: dimensionMatch.matched,
-      expected: dimensions.length,
-      usedLegacyFallback: !usedDimensionTotal,
-    });
-  }
 
   const answerGrades = normalizeAnswerGrades(parsed.answerGrades ?? []);
   const integrityGate = normalizeIntegrityGate(parsed.integrityGate);
