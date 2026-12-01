@@ -24,7 +24,7 @@ import { reviewerSignalFor } from "./reviewer";
 import { askNumK, cityState } from "./format";
 import { avatarColor, DECISION_NEXT, fitWeight, initialsOf } from "./app-theme";
 import { normalizeDecision, normalizeProcessStatus } from "./types";
-import { summarizeAnswerGrades } from "./answer-grades";
+import { isUnprovenProvenance, summarizeAnswerGrades } from "./answer-grades";
 import {
   ADVANCE_BAND_MIN,
   applyInterviewBar,
@@ -561,6 +561,7 @@ function answersFrom(
         verdict === "OWNED" && Array.isArray(g.present)
           ? g.present.map((p) => String(p).trim()).filter(Boolean)
           : undefined;
+      const unproven = isUnprovenProvenance(g.answerProvenance);
       return {
         q: g.question || "Application answer",
         a: resolve(g) || "—",
@@ -568,14 +569,15 @@ function answersFrom(
         present: present?.length ? present : undefined,
         verdict,
         kind:
-          g.candidateEvidenceCredit === "high"
+          g.candidateEvidenceCredit === "high" && !unproven
             ? ("good" as const)
             : g.candidateEvidenceCredit === "zero" ||
+                g.answerProvenance === "contradicted" ||
                 (g.answerProvenance === "unsupported" && g.authorshipConfidence === "likely_synthetic")
               ? ("flag" as const)
               : verdict === "AI"
             ? ("ai" as const)
-            : verdict === "OWNED"
+            : verdict === "OWNED" && !unproven
               ? ("good" as const)
               : verdict === "EVASIVE"
                 ? ("flag" as const)

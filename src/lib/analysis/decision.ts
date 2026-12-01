@@ -1,4 +1,5 @@
 import type { EvaluatorOutput } from "../scoring/evaluator";
+import { isUnprovenProvenance } from "../triage/answer-grades";
 import type { Decision, DecisionRead, ValueRead } from "../triage/types";
 
 function decisionFor(evaluation: EvaluatorOutput): Decision {
@@ -8,9 +9,15 @@ function decisionFor(evaluation: EvaluatorOutput): Decision {
   ) {
     return "reject";
   }
-  const substantive = evaluation.answerGrades.filter((grade) => grade.verdict === "OWNED").length;
+  const substantive = evaluation.answerGrades.filter(
+    (grade) => grade.verdict === "OWNED" && !isUnprovenProvenance(grade.answerProvenance),
+  ).length;
   const empty = evaluation.answerGrades.filter(
-    (grade) => grade.verdict === "SURFACE" || grade.verdict === "EVASIVE" || grade.verdict === "AI",
+    (grade) =>
+      grade.verdict === "SURFACE" ||
+      grade.verdict === "EVASIVE" ||
+      grade.verdict === "AI" ||
+      (grade.verdict === "OWNED" && isUnprovenProvenance(grade.answerProvenance)),
   ).length;
   if (
     evaluation.total < 55 &&
