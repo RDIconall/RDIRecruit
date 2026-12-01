@@ -2,7 +2,10 @@ import type { VerdictRead } from "./types";
 
 export type AnswerVerdictCount = {
   owned: number;
+  /** Includes `unproven` — an argument without a backed origin is not substance. */
   surface: number;
+  /** OWNED-depth arguments whose provenance is contradicted or unsupported. */
+  unproven: number;
   evasive: number;
   ai: number;
   syntheticUnsupported: number;
@@ -20,12 +23,22 @@ type AnswerGradeLike = {
   candidateEvidenceCredit?: string | null;
 };
 
+/**
+ * The grader keeps provenance independent of the verdict, so an OWNED argument can
+ * still be one the career record contradicts or cannot support. That is never
+ * demonstrated substance for the candidate.
+ */
+export function isUnprovenProvenance(provenance: string | null | undefined): boolean {
+  return provenance === "contradicted" || provenance === "unsupported";
+}
+
 /** Count per-answer verdicts. Unknown/empty verdicts count as surface. */
 export function countAnswerVerdicts(
   grades: AnswerGradeLike[],
 ): AnswerVerdictCount {
   let owned = 0,
     surface = 0,
+    unproven = 0,
     evasive = 0,
     ai = 0,
     syntheticUnsupported = 0,
@@ -51,6 +64,9 @@ export function countAnswerVerdicts(
       } else {
         ai++;
       }
+    } else if (v === "OWNED" && isUnprovenProvenance(g.answerProvenance)) {
+      surface++;
+      unproven++;
     } else if (v === "OWNED") {
       owned++;
       if (Array.isArray(g.present)) ownedConcepts += g.present.filter(Boolean).length;
@@ -61,13 +77,15 @@ export function countAnswerVerdicts(
       surface++;
     }
   }
-  return { owned, surface, evasive, ai, syntheticUnsupported, zeroCredit, n: grades.length, ownedConcepts };
+  return { owned, surface, unproven, evasive, ai, syntheticUnsupported, zeroCredit, n: grades.length, ownedConcepts };
 }
 
 function mixLabel(c: AnswerVerdictCount): string {
+  const thin = c.surface - c.unproven;
   return [
     c.owned ? `${c.owned} owned` : "",
-    c.surface ? `${c.surface} surface` : "",
+    c.unproven ? `${c.unproven} unproven` : "",
+    thin ? `${thin} surface` : "",
     c.evasive ? `${c.evasive} evasive` : "",
     c.ai ? `${c.ai} AI` : "",
   ]
@@ -82,9 +100,11 @@ function mixLabel(c: AnswerVerdictCount): string {
  * 1. Unsupported likely-synthetic expertise with zero credit → weak
  * 2. Half+ AI → weak / AI-heavy
  * 3. Strict OWNED majority (owned > n/2) AND more owned than surface → strong
- * 4. Half+ surface, or any surface with zero owned → weak / Surface answers
- * 5. Half+ evasive (or evasive+AI) → weak
- * 6. Else mixed
+ *    (OWNED with contradicted/unsupported provenance counts as surface, not owned)
+ * 4. Half+ unproven OWNED → weak / Unproven answers
+ * 5. Half+ surface, or any surface with zero owned → weak / Surface answers
+ * 6. Half+ evasive (or evasive+AI) → weak
+ * 7. Else mixed
  */
 export function summarizeAnswerGrades(
   grades: AnswerGradeLike[],
@@ -106,6 +126,10 @@ export function summarizeAnswerGrades(
   // Strict majority owned, and owned beats surface — two surface answers can never be "strong".
   if (c.owned > c.n / 2 && c.owned > c.surface) {
     return { label: `Strong answers (${mix}${conceptBit})`, level: "strong" };
+  }
+
+  if (c.unproven >= half) {
+    return { label: `Unproven answers (${mix})`, level: "weak" };
   }
 
   if (c.surface >= half || (c.owned === 0 && c.surface > 0)) {
