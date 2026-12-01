@@ -189,14 +189,30 @@ export function resolveSeatTotal(input: {
   dimensionScores: SeatDimensionScores;
   legacyTotal: number;
 }): number {
+  return resolveSeatTotalWithSource(input).total;
+}
+
+/**
+ * Same resolution as `resolveSeatTotal`, plus which total was kept. Callers
+ * that treat the two paths differently must branch on `usedDimensionTotal`;
+ * a genuine dimension sum can equal the legacy total, so comparing the
+ * numbers does not tell the paths apart.
+ */
+export function resolveSeatTotalWithSource(input: {
+  schemaVersion: RubricSchemaVersion;
+  dimensions: SeatDimension[];
+  dimensionScores: SeatDimensionScores;
+  legacyTotal: number;
+}): { total: number; usedDimensionTotal: boolean } {
   const clamp = (n: number) => Math.max(0, Math.min(100, Math.round(n)));
+  const legacy = { total: clamp(input.legacyTotal), usedDimensionTotal: false };
   if (input.schemaVersion !== "seat-dimensions-v2" || !input.dimensions.length) {
-    return clamp(input.legacyTotal);
+    return legacy;
   }
   const scored = input.dimensions.filter((d) => (input.dimensionScores[d.key] ?? 0) > 0).length;
   const enoughCoverage = scored >= Math.ceil(input.dimensions.length / 2);
-  if (!enoughCoverage && input.legacyTotal > 0) return clamp(input.legacyTotal);
-  return clamp(totalFromSeatDimensions(input.dimensionScores));
+  if (!enoughCoverage && input.legacyTotal > 0) return legacy;
+  return { total: clamp(totalFromSeatDimensions(input.dimensionScores)), usedDimensionTotal: true };
 }
 
 export function rubricSchemaForDimensions(dimensions: SeatDimension[]): RubricSchemaVersion {
