@@ -34,7 +34,7 @@ import {
   applySeatGates,
   legacyCategoriesFromSeatTotal,
   matchSeatDimensionScores,
-  resolveSeatTotal,
+  resolveSeatTotalWithSource,
 } from "./seat-fit";
 
 const MODEL = CLAUDE_JUDGMENT_MODEL;
@@ -702,17 +702,14 @@ function normalize(parsed: Partial<EvaluatorOutput>, input: EvaluatorInput): Eva
   const seatDimensionScores = dimensionMatch.scores;
 
   const legacyTotal = Object.values(legacyCategoryScores).reduce((sum, v) => sum + v, 0);
-  const rawSeatTotal = resolveSeatTotal({
+  // Apply the deterministic tenure penalty only when the dimension total is the
+  // one kept; the legacy fallback is already capped on its tenure category.
+  const { total: rawSeatTotal, usedDimensionTotal } = resolveSeatTotalWithSource({
     schemaVersion: rubricSchemaVersion,
     dimensions,
     dimensionScores: seatDimensionScores,
     legacyTotal,
   });
-  // The dimension total already reflects tenure through the rubric's own
-  // dimensions, so only apply the deterministic cap when it is genuinely the
-  // dimension total being used (not the legacy fallback, which is capped above).
-  const usedDimensionTotal =
-    rubricSchemaVersion === "seat-dimensions-v2" && rawSeatTotal !== legacyTotal;
   const tenureAdjustedTotal = usedDimensionTotal
     ? Math.max(0, rawSeatTotal - (10 - capTenureCategoryScore(10, 10, stability)))
     : rawSeatTotal;
