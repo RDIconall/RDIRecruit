@@ -85,9 +85,17 @@ async function fetchPaged<T>(
   return out;
 }
 
-function isUsableAnalysis(result: FitReadEvaluationSource | null | undefined): boolean {
-  if (!result || result.heuristic) return false;
-  return Boolean((result.triage?.why || result.summary || "").trim());
+/**
+ * Stored model output is untrusted JSON, so the read fields are type-checked
+ * rather than assumed to be strings.
+ */
+function analysisReadState(
+  result: FitReadEvaluationSource | null | undefined,
+): "usable" | "empty" | "malformed" {
+  if (!result || typeof result !== "object" || result.heuristic) return "empty";
+  const text: unknown = result.triage?.why || result.summary;
+  if (typeof text === "string") return text.trim() ? "usable" : "empty";
+  return text ? "malformed" : "empty";
 }
 
 /**
@@ -134,8 +142,13 @@ export async function backfillMissingFitReads(options?: {
   ]);
 
   const latestAnalysis = new Map<string, FitReadEvaluationSource>();
+  // A completed analysis with a malformed result is already paid for; queueing
+  // the same inputs again returns that row. Projection quarantines it instead.
+  const malformedAnalysis = new Set<string>();
   for (const row of analysisRows) {
-    if (!isUsableAnalysis(row.result)) continue;
+    const state = analysisReadState(row.result);
+    if (state === "malformed") malformedAnalysis.add(row.candidate_id);
+    if (state !== "usable") continue;
     latestAnalysis.set(row.candidate_id, row.result as FitReadEvaluationSource);
   }
 
@@ -151,7 +164,7 @@ export async function backfillMissingFitReads(options?: {
     reviewerLockedIds: fitReadRows
       .filter((row) => row.model_version === "reviewer-override")
       .map((row) => row.candidate_id),
-    completedAnalysisIds: latestAnalysis.keys(),
+    completedAnalysisIds: [...latestAnalysis.keys(), ...malformedAnalysis],
   });
 
   const { fitReadFromEvaluation, storeFitRead } = await import("./fit-read");

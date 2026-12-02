@@ -184,11 +184,23 @@ export async function claimAnalysisProjection(id: string): Promise<boolean> {
   return Boolean(data);
 }
 
-export async function releaseAnalysisProjection(id: string): Promise<void> {
-  await getServiceSupabase()
+/**
+ * Take a completed analysis whose stored result cannot be projected off the
+ * replay queue. Projection is deterministic for a stored result, so releasing
+ * it would put the same row first again on every pass.
+ */
+export async function quarantineAnalysisProjection(id: string, errorMessage: string): Promise<void> {
+  const { error } = await getServiceSupabase()
     .from("candidate_analyses")
-    .update({ projection_started_at: null, updated_at: new Date().toISOString() })
+    .update({
+      status: "uncertain",
+      error: errorMessage.slice(0, 2000),
+      projection_started_at: null,
+      updated_at: new Date().toISOString(),
+    })
     .eq("id", id)
+    .eq("status", "completed")
     .is("projected_at", null);
+  if (error) throw new Error(`Failed to quarantine analysis projection: ${error.message}`);
 }
 
