@@ -10,7 +10,7 @@ import {
   experienceFromParsedResume,
   educationFromParsedResume,
 } from "../resume/narrative-from-parse";
-import type { EvaluatorOutput } from "./evaluator";
+import { conformEvaluatorOutput, type EvaluatorOutput } from "./evaluator";
 import { getActiveRubric } from "../rubric/service";
 import { getCalibrationForJob } from "../calibration/service";
 import { getActiveMethodDoc } from "../evaluation/method";
@@ -298,8 +298,9 @@ export async function scoreCandidate(
     );
     // A completed analysis from before fit_read existed was already marked
     // projected, so the batch cron never copied the write-up onto the inbox.
-    if (queued.status === "completed" && queued.result) {
-      const existingRead = fitReadFromEvaluation(queued.result);
+    const queuedResult = queued.status === "completed" ? conformEvaluatorOutput(queued.result) : null;
+    if (queuedResult) {
+      const existingRead = fitReadFromEvaluation(queuedResult);
       if (existingRead) {
         await storeFitRead(candidateId, candidate.job_shortcode ?? null, existingRead);
       }
@@ -311,9 +312,9 @@ export async function scoreCandidate(
     };
   }
 
-  let evaluation = options?.evaluation;
+  let storedEvaluation: unknown = options?.evaluation;
   let canonicalAnalysisId: string | null = null;
-  if (!evaluation) {
+  if (!storedEvaluation) {
     const canonical = await runCanonicalAnalysis(
       candidateId,
       evaluatorInput,
@@ -323,7 +324,13 @@ export async function scoreCandidate(
       return { queued: true, analysisId: canonical.analysisId };
     }
     canonicalAnalysisId = canonical.analysisId;
-    evaluation = canonical.evaluation;
+    storedEvaluation = canonical.evaluation;
+  }
+
+  const evaluation = conformEvaluatorOutput(storedEvaluation);
+  if (!evaluation) {
+    gradeLog("score.analysis.malformed", { candidateId, analysisId: canonicalAnalysisId });
+    return { skipped: true as const, reason: "malformed_analysis" as const };
   }
 
   // Guard: never persist a heuristic placeholder as a candidate's review. It comes

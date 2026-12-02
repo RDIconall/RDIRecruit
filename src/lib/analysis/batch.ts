@@ -4,7 +4,7 @@ import { estimateCostUsd } from "../ai/models";
 import { logClaudeUsage } from "../ai/usage";
 import { env, hasAnthropic, hasSupabase } from "../env";
 import { getServiceSupabase } from "../supabase/server";
-import { parseEvaluatorMessage } from "../scoring/evaluator";
+import { conformEvaluatorOutput, parseEvaluatorMessage } from "../scoring/evaluator";
 import { scoreCandidate } from "../scoring/run-score";
 import { batchRequestForAnalysis } from "./batch-request";
 import { isDefiniteBatchRejection } from "./batch-policy";
@@ -16,6 +16,7 @@ import {
   markAnalysisProjected,
   markAnalysisObsolete,
   markAnalysisUncertain,
+  quarantineCompletedAnalysis,
   releaseAnalysisProjection,
   type CandidateAnalysisRow,
 } from "./store";
@@ -50,11 +51,16 @@ async function projectCompletedAnalyses(limit = MAX_BATCH_REQUESTS): Promise<num
   for (const row of (data ?? []) as CandidateAnalysisRow[]) {
     if (!row.result) continue;
     if (!(await claimAnalysisProjection(row.id))) continue;
+    const evaluation = conformEvaluatorOutput(row.result);
+    if (!evaluation) {
+      await quarantineCompletedAnalysis(row.id, "Completed analysis has no usable hiring result to project");
+      continue;
+    }
     try {
       const result = await scoreCandidate(row.candidate_id, {
         force: true,
         replace: true,
-        evaluation: row.result,
+        evaluation,
         expectedInputHash: row.input_hash,
         trigger: "batch_projection",
       });
@@ -65,8 +71,10 @@ async function projectCompletedAnalyses(limit = MAX_BATCH_REQUESTS): Promise<num
       await markAnalysisProjected(row.id);
       projected += 1;
     } catch (error) {
+      // One row must not hold back every later applicant in the queue; it is
+      // released and retried on the next pass.
       await releaseAnalysisProjection(row.id);
-      throw error;
+      console.error(`Failed to project canonical analysis ${row.id}`, error);
     }
   }
   return projected;

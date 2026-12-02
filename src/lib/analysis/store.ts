@@ -162,6 +162,22 @@ export async function markAnalysisUncertain(id: string, errorMessage: string): P
   if (error) throw new Error(`Failed to quarantine candidate analysis: ${error.message}`);
 }
 
+/** Takes a completed but unprojectable result out of the projection queue for operator review. */
+export async function quarantineCompletedAnalysis(id: string, errorMessage: string): Promise<void> {
+  const { error } = await getServiceSupabase()
+    .from("candidate_analyses")
+    .update({
+      status: "uncertain",
+      error: errorMessage.slice(0, 2000),
+      projection_started_at: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", id)
+    .eq("status", "completed")
+    .is("projected_at", null);
+  if (error) throw new Error(`Failed to quarantine candidate analysis: ${error.message}`);
+}
+
 export async function markAnalysisProjected(id: string): Promise<void> {
   const { error } = await getServiceSupabase()
     .from("candidate_analyses")
