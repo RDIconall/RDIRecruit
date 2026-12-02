@@ -1,3 +1,4 @@
+import { asRecord, asText } from "../scoring/output-shape";
 import type { FitReadEvaluationSource } from "./fit-read";
 
 export interface FitReadBackfillCandidate {
@@ -87,7 +88,7 @@ async function fetchPaged<T>(
 
 function isUsableAnalysis(result: FitReadEvaluationSource | null | undefined): boolean {
   if (!result || result.heuristic) return false;
-  return Boolean((result.triage?.why || result.summary || "").trim());
+  return Boolean((asText(asRecord(result.triage)?.why) || asText(result.summary)).trim());
 }
 
 /**

@@ -3,6 +3,7 @@ import { hasSupabase } from "../env";
 import type { BoardCandidate, CandidateRow, RoAssessmentRow, ScoreRow } from "../types";
 import { fetchOverlays } from "./overlay";
 import { chunkIds } from "./chunk";
+import { normalizeInvest } from "../scoring/output-shape";
 
 function latestByCandidate<T extends { candidate_id: string; created_at?: string }>(
   rows: T[],
@@ -79,10 +80,10 @@ export async function fetchBoardExtras(
 
   const latestEval = latestByCandidate(rows);
   for (const [id, row] of latestEval) {
-    const payload = row.payload as { summary?: string; ask?: string | null } | undefined;
+    const invest = normalizeInvest(row.payload);
     map.set(id, {
-      why: payload?.summary ?? null,
-      ask: (payload?.ask as string | null) ?? null,
+      why: invest?.summary || null,
+      ask: invest?.ask ?? null,
     });
   }
   return map;

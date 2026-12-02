@@ -1,3 +1,4 @@
+import { asRecord, asRecordList, asText } from "../scoring/output-shape";
 import type { Decision } from "./types";
 
 const MODEL = "claude-sonnet-4-6";
@@ -84,18 +85,18 @@ export interface FitReadEvaluationSource {
  */
 export function fitReadFromEvaluation(evaluation: FitReadEvaluationSource): FitRead | null {
   if (evaluation.heuristic) return null;
-  const altSeat =
-    evaluation.alternateSeatSignals?.find((s) => s.fit === "high_potential") ??
-    evaluation.alternateSeatSignals?.[0];
-  const verdict = evaluation.seatFit?.verdict ?? null;
+  const seats = asRecordList(evaluation.alternateSeatSignals);
+  const altSeat = seats.find((s) => s.fit === "high_potential") ?? seats[0];
+  const seatFit = asRecord(evaluation.seatFit);
+  const verdict = asText(seatFit?.verdict) || null;
   return fitReadFromCanonical({
-    why: (evaluation.triage?.why || evaluation.summary || "").trim(),
-    personQuality: evaluation.personQuality,
+    why: (asText(asRecord(evaluation.triage)?.why) || asText(evaluation.summary)).trim(),
+    personQuality: asText(evaluation.personQuality),
     seatVerdict: verdict,
-    appliedFit: evaluation.seatFit?.summary,
-    rdiFit: [evaluation.investHead, evaluation.complementRemoves].filter(Boolean).join(" — "),
+    appliedFit: asText(seatFit?.summary),
+    rdiFit: [asText(evaluation.investHead), asText(evaluation.complementRemoves)].filter(Boolean).join(" — "),
     suggestedSeat:
-      verdict === "routing" || verdict === "wrong_seat" ? (altSeat?.seatLabel ?? "") : "",
+      verdict === "routing" || verdict === "wrong_seat" ? asText(altSeat?.seatLabel) : "",
   });
 }
 

@@ -19,6 +19,14 @@ import type {
   ScoreRow,
   VerificationPayload,
 } from "../types";
+import {
+  asList,
+  asRecord,
+  normalizeDigIn,
+  normalizeInvest,
+  normalizeRoleRead,
+  normalizeVerification,
+} from "../scoring/output-shape";
 import { wbCandidate } from "../workable/links";
 import { reviewerSignalFor } from "./reviewer";
 import { askNumK, cityState } from "./format";
@@ -149,11 +157,35 @@ function humanCut(input: MapInput): boolean {
   );
 }
 
-function hasDiscrepancy(v: VerificationPayload | null): boolean {
-  if (!v) return false;
-  const read = (v.read ?? "").toLowerCase();
+function hasDiscrepancy(value: VerificationPayload | null): boolean {
+  if (!value) return false;
+  const v = normalizeVerification(value, "");
+  const read = v.read.toLowerCase();
   if (read.includes("discrepancy") || read.includes("material")) return true;
-  return (v.claims ?? []).some((c) => (c.verdict ?? "").toUpperCase() === "DISCREPANCY");
+  return v.claims.some((c) => c.verdict === "DISCREPANCY");
+}
+
+/**
+ * Evaluation payloads are copied from model replies, so a stored row can hold
+ * any JSON. Re-type them once before any mapper reaches a string or array method.
+ */
+function withConformedEvals(input: MapInput): MapInput {
+  const evals = input.evals;
+  return {
+    ...input,
+    evals: {
+      ...evals,
+      invest: normalizeInvest(evals.invest),
+      dig: asRecord(evals.dig) ? normalizeDigIn(evals.dig) : null,
+      verification: asRecord(evals.verification) ? normalizeVerification(evals.verification, "") : null,
+      roleReads: asList(evals.roleReads)
+        .map(normalizeRoleRead)
+        .filter((read): read is RoleReadPayload => read !== null),
+      answerGrades: asList(evals.answerGrades).filter(
+        (grade): grade is AnswerGradePayload => asRecord(grade) !== null,
+      ),
+    },
+  };
 }
 
 // A file is only put on the do-not-interview list when something concrete says
@@ -221,7 +253,8 @@ export interface DecisionDerivation {
  * shaped it, so the mapper can say in the candidate's own copy why a file that
  * "looked like" an interview is being held as a backup instead.
  */
-export function deriveDecisionDetail(input: MapInput): DecisionDerivation {
+export function deriveDecisionDetail(rawInput: MapInput): DecisionDerivation {
+  const input = withConformedEvals(rawInput);
   const tenure = tenureStabilityFor(input);
   const bar = interviewBarFor(input);
   const settled = (decision: Decision): DecisionDerivation => ({
@@ -1005,7 +1038,8 @@ function experienceFrom(application: ApplicationLite | null, ro: RoAssessmentRow
   return "—";
 }
 
-export function mapCandidate(input: MapInput): Candidate {
+export function mapCandidate(rawInput: MapInput): Candidate {
+  const input = withConformedEvals(rawInput);
   const derived = deriveDecisionDetail(input);
   const decision = derived.decision;
   const tenure = derived.tenure;
