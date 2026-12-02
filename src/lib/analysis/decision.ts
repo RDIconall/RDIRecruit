@@ -1,31 +1,35 @@
 import type { EvaluatorOutput } from "../scoring/evaluator";
+import { asRecord, asRecordList, asText, normalizeVerification } from "../scoring/output-shape";
 import type { Decision, DecisionRead, ValueRead } from "../triage/types";
 
 function decisionFor(evaluation: EvaluatorOutput): Decision {
+  const gates = asRecordList(evaluation.otherGateResults);
+  const grades = asRecordList(evaluation.answerGrades);
   if (
-    evaluation.integrityGate.status === "fail" ||
-    evaluation.otherGateResults.some((gate) => gate.status === "fail" && gate.severity === "critical")
+    asRecord(evaluation.integrityGate)?.status === "fail" ||
+    gates.some((gate) => gate.status === "fail" && gate.severity === "critical")
   ) {
     return "reject";
   }
-  const substantive = evaluation.answerGrades.filter((grade) => grade.verdict === "OWNED").length;
-  const empty = evaluation.answerGrades.filter(
+  const substantive = grades.filter((grade) => grade.verdict === "OWNED").length;
+  const empty = grades.filter(
     (grade) => grade.verdict === "SURFACE" || grade.verdict === "EVASIVE" || grade.verdict === "AI",
   ).length;
   if (
     evaluation.total < 55 &&
-    evaluation.answerGrades.length > 0 &&
+    grades.length > 0 &&
     substantive === 0 &&
-    empty === evaluation.answerGrades.length
+    empty === grades.length
   ) {
     return "reject";
   }
 
-  const verificationRead = evaluation.verification.read.toLowerCase();
+  const verification = normalizeVerification(evaluation.verification, "");
+  const verificationRead = verification.read.toLowerCase();
   const discrepancy =
     verificationRead.includes("discrepancy") ||
     verificationRead.includes("material") ||
-    evaluation.verification.claims.some((claim) => claim.verdict === "DISCREPANCY");
+    verification.claims.some((claim) => claim.verdict === "DISCREPANCY");
   if (discrepancy) return "backup";
   if ((!evaluation.salaryAsk || evaluation.salaryValue === "unstated") && evaluation.total < 82) {
     return "backup";
@@ -68,7 +72,7 @@ function valueRead(evaluation: EvaluatorOutput): ValueRead {
           ? "Limited evidence for the ask"
           : "Priced about right",
     level,
-    detail: evaluation.salaryVector,
+    detail: asText(evaluation.salaryVector),
   };
 }
 
@@ -78,16 +82,21 @@ export function decisionReadFromEvaluation(
   model: string,
 ): DecisionRead {
   const decision = decisionFor(evaluation);
+  const triage = (asRecord(evaluation.triage) ?? {}) as Partial<EvaluatorOutput["triage"]>;
+  const digIn = asRecord(evaluation.digIn) ?? {};
+  const resolve = Array.isArray(digIn.resolve) ? digIn.resolve : [];
+  const caveat = asText(triage.caveat);
+  const timelineNote = asText(triage.timelineNote);
   return {
     decision,
-    why: evaluation.triage.why || evaluation.summary,
-    risk: evaluation.triage.risk || evaluation.digIn.integrityNote || evaluation.digIn.resolve[0] || "",
+    why: asText(triage.why) || asText(evaluation.summary),
+    risk: asText(triage.risk) || asText(digIn.integrityNote) || asText(resolve[0]),
     next: nextAction(decision, postInterview),
-    ...(evaluation.triage.caveat ? { caveat: evaluation.triage.caveat } : {}),
-    ...(evaluation.triage.timelineNote ? { timelineNote: evaluation.triage.timelineNote } : {}),
-    ...(evaluation.triage.careerRead ? { careerRead: evaluation.triage.careerRead } : {}),
-    ...(evaluation.triage.assessment ? { assessment: evaluation.triage.assessment } : {}),
-    ...(evaluation.triage.rubricFit ? { rubricFit: evaluation.triage.rubricFit } : {}),
+    ...(caveat ? { caveat } : {}),
+    ...(timelineNote ? { timelineNote } : {}),
+    ...(asRecord(triage.careerRead) ? { careerRead: triage.careerRead } : {}),
+    ...(asRecord(triage.assessment) ? { assessment: triage.assessment } : {}),
+    ...(asRecord(triage.rubricFit) ? { rubricFit: triage.rubricFit } : {}),
     value: valueRead(evaluation),
     recalculatedAt: new Date().toISOString(),
     model,
