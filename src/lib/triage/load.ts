@@ -9,19 +9,16 @@ import { wbJob } from "../workable/links";
 import { getJobRubric } from "../rubric/store";
 import type { WorkspaceSlice } from "./types";
 import { INTERVIEW_EVIDENCE_TYPES } from "../sync/candidate-hash";
-import type {
-  AnswerGradePayload,
-  BoardCandidate,
-  DigInPayload,
-  EvidenceRow,
-  InvestPayload,
-  NarrativeSegment,
-  RoleReadPayload,
-  VerificationPayload,
-} from "../types";
+import type { BoardCandidate, EvidenceRow, NarrativeSegment } from "../types";
 import type { ActivityEntry, Candidate, DecisionRead, JobOption, PoolMeta, Workspace } from "./types";
-import { parseFitRead } from "./fit-read";
-import { mapCandidate, type ApplicationLite, type CandidateEvaluations, type ParsedExperienceEntry } from "./from-supabase";
+import { normalizeEvaluations } from "./evaluation-shape";
+import {
+  mapCandidate,
+  type ApplicationLite,
+  type CandidateEvaluations,
+  type MapInput,
+  type ParsedExperienceEntry,
+} from "./from-supabase";
 import { getWorkingFiles } from "./store";
 import { assignPoolStanding } from "./ranking";
 import { computeReadiness, type GradingInputs } from "./readiness";
@@ -203,16 +200,58 @@ function groupEvaluations(rows: EvalRow[]): Map<string, CandidateEvaluations> {
       return rows.filter((r) => (r.created_at ?? "") === newest).map((r) => r.payload);
     };
 
-    result.set(id, {
-      invest: latest("invest_head") as unknown as InvestPayload | null,
-      dig: latest("dig_in") as unknown as DigInPayload | null,
-      verification: latest("verification") as unknown as VerificationPayload | null,
-      roleReads: latestBatch("role_read") as unknown as RoleReadPayload[],
-      answerGrades: latestBatch("answer_grade") as unknown as AnswerGradePayload[],
-      fitRead: parseFitRead(latest("fit_read")),
-    });
+    result.set(
+      id,
+      normalizeEvaluations({
+        invest: latest("invest_head"),
+        dig: latest("dig_in"),
+        verification: latest("verification"),
+        roleReads: latestBatch("role_read"),
+        answerGrades: latestBatch("answer_grade"),
+        fitRead: latest("fit_read"),
+      }),
+    );
   }
   return result;
+}
+
+const NO_EVALUATIONS: CandidateEvaluations = {
+  invest: null,
+  dig: null,
+  verification: null,
+  roleReads: [],
+  answerGrades: [],
+  fitRead: null,
+};
+
+/**
+ * Map one applicant without letting a malformed stored row take the whole pool
+ * down. On failure the applicant is retried with only its candidate row (so it
+ * still shows, as "Review blocked" unless a human call decides it), and dropped
+ * only if even that fails.
+ */
+function mapCandidateIsolated(input: MapInput): Candidate | null {
+  try {
+    return mapCandidate(input);
+  } catch (error) {
+    console.error(`Failed to map candidate ${input.candidate.workable_id}; retrying without stored reads`, error);
+  }
+  try {
+    return mapCandidate({
+      ...input,
+      score: null,
+      ro: null,
+      application: null,
+      narrative: [],
+      evals: NO_EVALUATIONS,
+      interviewEvidence: [],
+      read: null,
+      corrections: [],
+    });
+  } catch (error) {
+    console.error(`Dropping candidate ${input.candidate.workable_id} from the pool`, error);
+    return null;
+  }
 }
 
 function deriveMeta(candidates: Candidate[], jobShortcode: string, title: string): PoolMeta {
@@ -278,21 +317,14 @@ export async function loadOneCandidate(candidateId: string): Promise<OneCandidat
   ]);
 
   const overlay = (overlayRes.data as { status?: string; status_reason?: string | null; complement?: string | null; complement_removes?: string | null; salary_vector?: string | null } | null) ?? null;
-  const evals = groupEvaluations((evalRes.data ?? []) as EvalRow[]).get(candidateId) ?? {
-    invest: null,
-    dig: null,
-    verification: null,
-    roleReads: [],
-    answerGrades: [],
-    fitRead: null,
-  };
+  const evals = groupEvaluations((evalRes.data ?? []) as EvalRow[]).get(candidateId) ?? NO_EVALUATIONS;
   const wf = wfMap.get(candidateId);
 
-  const candidateView = mapCandidate({
-    candidate: candidate as Parameters<typeof mapCandidate>[0]["candidate"],
-    score: (scoreRes.data?.[0] as Parameters<typeof mapCandidate>[0]["score"]) ?? null,
-    ro: (roRes.data?.[0] as Parameters<typeof mapCandidate>[0]["ro"]) ?? null,
-    overlay: overlay as Parameters<typeof mapCandidate>[0]["overlay"],
+  const candidateView = mapCandidateIsolated({
+    candidate: candidate as MapInput["candidate"],
+    score: (scoreRes.data?.[0] as MapInput["score"]) ?? null,
+    ro: (roRes.data?.[0] as MapInput["ro"]) ?? null,
+    overlay: overlay as MapInput["overlay"],
     application: (appRes.data as ApplicationLite | null) ?? null,
     narrative: ((narrRes.data?.[0]?.segments as NarrativeSegment[] | undefined) ?? []),
     evals,
@@ -305,6 +337,7 @@ export async function loadOneCandidate(candidateId: string): Promise<OneCandidat
     jobLocation: "Van Nuys, CA",
     jobShortcode,
   });
+  if (!candidateView) return null;
 
   const disqualified = overlay?.status === "disqualified" || Boolean((candidate as { disqualified?: boolean }).disqualified);
 
@@ -378,14 +411,14 @@ export async function loadPoolRoster(jobShortcode: string, excludeId?: string): 
     const wf = workingFiles.get(id);
     const read = (wf?.read as DecisionRead | null) ?? null;
 
-    const candidate = mapCandidate({
+    const candidate = mapCandidateIsolated({
       candidate: item.candidate,
       score: item.score ?? null,
       ro: item.ro ?? null,
       overlay: item.overlay ?? null,
       application: appsByCandidate.get(id) ?? null,
       narrative: [],
-      evals: evalsByCandidate.get(id) ?? { invest: null, dig: null, verification: null, roleReads: [], answerGrades: [], fitRead: null },
+      evals: evalsByCandidate.get(id) ?? NO_EVALUATIONS,
       interviewEvidence: [],
       read,
       corrections: wf?.workspace?.corrections ?? [],
@@ -395,6 +428,7 @@ export async function loadPoolRoster(jobShortcode: string, excludeId?: string): 
       jobLocation: "Van Nuys, CA",
       jobShortcode,
     });
+    if (!candidate) continue;
 
     roster.push({
       id: candidate.id,
@@ -541,20 +575,20 @@ async function buildCrossRolePool(
   }
 
   const workspace = emptyWorkspace();
-  const candidates: Candidate[] = board.map((item, index) => {
+  const candidates: Candidate[] = board.flatMap((item, index) => {
     const id = item.candidate.workable_id;
     const jobShortcode = item.candidate.job_shortcode || "";
     const wf = workingFiles.get(id);
     const read = (wf?.read as DecisionRead | null) ?? null;
 
-    const candidate = mapCandidate({
+    const candidate = mapCandidateIsolated({
       candidate: item.candidate,
       score: item.score ?? null,
       ro: item.ro ?? null,
       overlay: item.overlay ?? null,
       application: appsByCandidate.get(id) ?? null,
       narrative: narrByCandidate.get(id) ?? [],
-      evals: evalsByCandidate.get(id) ?? { invest: null, dig: null, verification: null, roleReads: [], answerGrades: [], fitRead: null },
+      evals: evalsByCandidate.get(id) ?? NO_EVALUATIONS,
       interviewEvidence: evidenceByCandidate.get(id) ?? [],
       read,
       corrections: wf?.workspace?.corrections ?? [],
@@ -565,6 +599,7 @@ async function buildCrossRolePool(
       jobShortcode,
       jobTitle: titleByShortcode.get(jobShortcode) ?? jobShortcode,
     });
+    if (!candidate) return [];
 
     const dq = item.overlay?.status === "disqualified" || Boolean(item.candidate.disqualified);
     if (dq) workspace.dq[id] = true;
@@ -722,19 +757,19 @@ export async function loadTriagePool(jobShortcode: string): Promise<TriagePool> 
   }
 
   const workspace = emptyWorkspace();
-  const candidates: Candidate[] = board.map((item, index) => {
+  const candidates: Candidate[] = board.flatMap((item, index) => {
     const id = item.candidate.workable_id;
     const wf = workingFiles.get(id);
     const read = (wf?.read as DecisionRead | null) ?? null;
 
-    const candidate = mapCandidate({
+    const candidate = mapCandidateIsolated({
       candidate: item.candidate,
       score: item.score ?? null,
       ro: item.ro ?? null,
       overlay: item.overlay ?? null,
       application: appsByCandidate.get(id) ?? null,
       narrative: narrByCandidate.get(id) ?? [],
-      evals: evalsByCandidate.get(id) ?? { invest: null, dig: null, verification: null, roleReads: [], answerGrades: [], fitRead: null },
+      evals: evalsByCandidate.get(id) ?? NO_EVALUATIONS,
       interviewEvidence: evidenceByCandidate.get(id) ?? [],
       read,
       corrections: wf?.workspace?.corrections ?? [],
@@ -745,6 +780,7 @@ export async function loadTriagePool(jobShortcode: string): Promise<TriagePool> 
       jobShortcode,
       jobTitle: title,
     });
+    if (!candidate) return [];
 
     // Hydrate the client workspace from persisted state.
     const dq = item.overlay?.status === "disqualified" || Boolean(item.candidate.disqualified);
