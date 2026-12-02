@@ -36,6 +36,16 @@ import {
   matchSeatDimensionScores,
   resolveSeatTotal,
 } from "./seat-fit";
+import {
+  asList,
+  asNumber,
+  asRecord,
+  asRecordList,
+  asText,
+  asTextList,
+  normalizeDigIn,
+  normalizeVerification,
+} from "./output-shape";
 
 const MODEL = CLAUDE_JUDGMENT_MODEL;
 
@@ -726,9 +736,9 @@ function normalize(parsed: Partial<EvaluatorOutput>, input: EvaluatorInput): Eva
     });
   }
 
-  const answerGrades = normalizeAnswerGrades(parsed.answerGrades ?? []);
+  const answerGrades = normalizeAnswerGrades(asList(parsed.answerGrades));
   const integrityGate = normalizeIntegrityGate(parsed.integrityGate);
-  const otherGateResults = normalizeGateResults(parsed.otherGateResults ?? []);
+  const otherGateResults = normalizeGateResults(asList(parsed.otherGateResults));
   const gateAdjustment = applySeatGates({
     rawTotal: tenureAdjustedTotal,
     dimensions,
@@ -742,75 +752,131 @@ function normalize(parsed: Partial<EvaluatorOutput>, input: EvaluatorInput): Eva
     rubricSchemaVersion === "seat-dimensions-v2" || gateAdjustment.capped
       ? legacyCategoriesFromSeatTotal(total, input.weights)
       : legacyCategoryScores;
-  const complement = parsed.complement === "owner" ? "owner" : "technician";
+  return shapeEvaluatorOutput(
+    {
+      ...parsed,
+      heuristic: undefined,
+      categoryScores,
+      rubricSchemaVersion,
+      methodologyVersion: input.methodologyVersion ?? null,
+      seatDimensionScores,
+      seatFit: normalizeSeatFit(
+        parsed.seatFit,
+        input.seat.jobTitle,
+        rubricSchemaVersion === "seat-dimensions-v2" ? total : null,
+      ),
+      integrityGate,
+      otherGateResults,
+      answerGrades,
+      capReasons: gateAdjustment.capReasons,
+      decisionBand: gateAdjustment.band,
+    },
+    total,
+    { appliedSeat: input.seat.jobTitle, seatStratum: input.seat.seatStratum },
+  );
+}
+
+/**
+ * Re-types an evaluation without re-scoring it. Completed analyses are stored
+ * model JSON, so projection runs them through this before any field reaches a
+ * string or array method. Null when there is no numeric total to project.
+ */
+export function conformEvaluatorOutput(value: unknown): EvaluatorOutput | null {
+  const v = asRecord(value);
+  if (!v) return null;
+  const total = asNumber(v.total, Number.NaN);
+  if (!Number.isFinite(total)) return null;
+  return shapeEvaluatorOutput(v, total, {});
+}
+
+function numberRecord(value: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [key, n] of Object.entries(asRecord(value) ?? {})) {
+    if (typeof n === "number" && Number.isFinite(n)) out[key] = n;
+  }
+  return out;
+}
+
+function shapeEvaluatorOutput(
+  v: Record<string, unknown>,
+  total: number,
+  defaults: { appliedSeat?: string; seatStratum?: string },
+): EvaluatorOutput {
+  const complement = v.complement === "owner" ? "owner" : "technician";
+  const digIn = normalizeDigIn(v.digIn, { quality: "OK", integrity: "Clear" });
+  const methodologyVersion = asNumber(v.methodologyVersion, Number.NaN);
 
   return {
     complement,
-    complementRemoves: parsed.complementRemoves ?? "operational load on the founder desk",
-    salaryVector: parsed.salaryVector ?? "unpriced — salary unstated",
-    investHead: parsed.investHead ?? (complement === "owner" ? "Risk off the company" : "Work off the desk"),
-    summary: parsed.summary ?? "Investment read pending fuller evidence.",
-    categoryScores,
-    rubricSchemaVersion,
-    methodologyVersion: input.methodologyVersion ?? null,
-    seatDimensionScores,
-    personQuality: normalizePersonQuality(parsed.personQuality),
-    seatFit: normalizeSeatFit(parsed.seatFit, input.seat.jobTitle, rubricSchemaVersion === "seat-dimensions-v2" ? total : null),
-    evidenceConfidence: normalizeEvidenceConfidence(parsed.evidenceConfidence),
-    integrityGate,
-    otherGateResults,
-    roDiagnostic: normalizeRoDiagnostic(parsed.roDiagnostic, parsed.currentCapability, parsed.trajectory),
-    evidenceProvenance: normalizeEvidenceProvenance(parsed.evidenceProvenance ?? []),
-    alternateSeatSignals: normalizeAlternateSeats(parsed.alternateSeatSignals ?? []),
-    liveValidationQuestions: (parsed.liveValidationQuestions ?? []).map(String).filter(Boolean).slice(0, 12),
-    capReasons: gateAdjustment.capReasons,
-    decisionBand: gateAdjustment.band,
+    complementRemoves: asText(v.complementRemoves, "operational load on the founder desk"),
+    salaryVector: asText(v.salaryVector, "unpriced — salary unstated"),
+    investHead: asText(v.investHead, complement === "owner" ? "Risk off the company" : "Work off the desk"),
+    summary: asText(v.summary, "Investment read pending fuller evidence."),
+    categoryScores: numberRecord(v.categoryScores) as CategoryScores,
+    rubricSchemaVersion: v.rubricSchemaVersion === "seat-dimensions-v2" ? "seat-dimensions-v2" : "legacy-v1",
+    methodologyVersion: Number.isFinite(methodologyVersion) ? methodologyVersion : null,
+    seatDimensionScores: numberRecord(v.seatDimensionScores),
+    personQuality: normalizePersonQuality(v.personQuality),
+    seatFit: normalizeSeatFit(v.seatFit, defaults.appliedSeat ?? "", null),
+    evidenceConfidence: normalizeEvidenceConfidence(v.evidenceConfidence),
+    integrityGate: normalizeIntegrityGate(v.integrityGate),
+    otherGateResults: normalizeGateResults(asList(v.otherGateResults)),
+    roDiagnostic: normalizeRoDiagnostic(v.roDiagnostic, v.currentCapability, v.trajectory),
+    evidenceProvenance: normalizeEvidenceProvenance(asList(v.evidenceProvenance)),
+    alternateSeatSignals: normalizeAlternateSeats(asList(v.alternateSeatSignals)),
+    liveValidationQuestions: asTextList(v.liveValidationQuestions).slice(0, 12),
+    capReasons: asTextList(v.capReasons),
+    decisionBand: asText(v.decisionBand),
     total,
-    confidence: parsed.confidence ?? "medium",
-    salaryValue: parsed.salaryValue ?? "unstated",
-    salaryAsk: parsed.salaryAsk ?? null,
-    seatStratum: parsed.seatStratum ?? input.seat.seatStratum,
-    currentCapability: parsed.currentCapability ?? "—",
-    trajectory: parsed.trajectory ?? "plateaued",
-    textConfidence: parsed.textConfidence ?? "confirmed",
-    basis: parsed.basis ?? "reasoning",
-    aiLikelihood: typeof parsed.aiLikelihood === "number" ? parsed.aiLikelihood : 0.2,
-    roReads: (parsed.roReads ?? []).map((r) => ({
-      role: r.role ?? "",
-      company: r.company ?? "",
-      years: Number(r.years ?? 0),
-      stratum: r.stratum ?? "—",
-      stratumRange: r.stratumRange ?? r.stratum ?? "—",
-      verbs: r.verbs ?? { I: [], II: [], III: [] },
-      read: r.read ?? "",
-      level: r.level ?? r.stratum ?? "—",
-      burden: r.burden ?? "",
-      quote: r.quote ?? "",
-    })),
-    digIn: {
-      quality: parsed.digIn?.quality ?? "OK",
-      mix: parsed.digIn?.mix ?? "",
-      integrity: parsed.digIn?.integrity ?? "Clear",
-      integrityNote: parsed.digIn?.integrityNote ?? "",
-      careerRead: parsed.digIn?.careerRead ?? "",
-      resolve: parsed.digIn?.resolve ?? [],
-    },
-    verification: {
-      read: parsed.verification?.read ?? "Unverified (no profile)",
-      claims: parsed.verification?.claims ?? [],
-      questions: parsed.verification?.questions ?? [],
-      actions: parsed.verification?.actions ?? [],
-    },
-    answerGrades,
-    composeQuestions: parsed.composeQuestions ?? [],
-    triage: normalizeTriage(parsed.triage, parsed),
-    claims: (parsed.claims ?? []).filter((c) => c && c.claim),
+    confidence: asText(v.confidence, "medium") as Confidence,
+    salaryValue: asText(v.salaryValue, "unstated") as SalaryValue,
+    salaryAsk: typeof v.salaryAsk === "string" ? v.salaryAsk : null,
+    seatStratum: asText(v.seatStratum, defaults.seatStratum ?? "—"),
+    currentCapability: asText(v.currentCapability, "—"),
+    trajectory: asText(v.trajectory, "plateaued") as Trajectory,
+    textConfidence: asText(v.textConfidence, "confirmed") as TextConfidence,
+    basis: asText(v.basis, "reasoning"),
+    aiLikelihood: asNumber(v.aiLikelihood, 0.2),
+    roReads: asRecordList(v.roReads).map((r) => {
+      const stratum = asText(r.stratum, "—");
+      const verbs = asRecord(r.verbs) ?? {};
+      const years = Number(r.years ?? 0);
+      return {
+        role: asText(r.role),
+        company: asText(r.company),
+        years: Number.isFinite(years) ? years : 0,
+        stratum,
+        stratumRange: asText(r.stratumRange, stratum),
+        verbs: { I: asTextList(verbs.I), II: asTextList(verbs.II), III: asTextList(verbs.III) },
+        read: asText(r.read),
+        level: asText(r.level, stratum),
+        burden: asText(r.burden),
+        quote: asText(r.quote),
+      };
+    }),
+    digIn,
+    verification: normalizeVerification(v.verification),
+    answerGrades: normalizeAnswerGrades(asList(v.answerGrades)),
+    composeQuestions: asRecordList(v.composeQuestions)
+      .map((item) => ({ q: asText(item.q), why: asText(item.why) }))
+      .filter((item) => item.q),
+    triage: normalizeTriage(v.triage, { summary: asText(v.summary), digIn }),
+    claims: asRecordList(v.claims)
+      .filter((c) => typeof c.claim === "string" && c.claim)
+      .map((c) => ({
+        category: asText(c.category) as CategoryKey,
+        claim: c.claim as string,
+        sourceType: asText(c.sourceType),
+        sourceRef: asText(c.sourceRef),
+        quote: asText(c.quote),
+      })),
+    ...(v.heuristic === true ? { heuristic: true } : {}),
   };
 }
 
 function normalizeTriage(
   value: unknown,
-  fallback: Partial<EvaluatorOutput>,
+  fallback: { summary: string; digIn: DigInPayload },
 ): EvaluatorOutput["triage"] {
   const v = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const text = (key: string) => (typeof v[key] === "string" ? (v[key] as string).trim() : "");
@@ -851,7 +917,9 @@ function normalizeTriage(
         summary: str(rubric, "summary"),
         strengths: list(rubric, "strengths"),
         gaps: list(rubric, "gaps"),
-        generatedAt: new Date().toISOString(),
+        generatedAt: Number.isFinite(Date.parse(str(rubric, "generatedAt")))
+          ? str(rubric, "generatedAt")
+          : new Date().toISOString(),
       }
     : undefined;
 
@@ -859,8 +927,8 @@ function normalizeTriage(
     why: text("why") || fallback.summary || "Candidate analysis completed.",
     risk:
       text("risk") ||
-      fallback.digIn?.integrityNote ||
-      fallback.digIn?.resolve?.[0] ||
+      fallback.digIn.integrityNote ||
+      fallback.digIn.resolve[0] ||
       "Confirm the decisive claims live.",
     ...(text("caveat") ? { caveat: text("caveat") } : {}),
     ...(text("timelineNote") ? { timelineNote: text("timelineNote") } : {}),
