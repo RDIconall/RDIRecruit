@@ -10,9 +10,7 @@ import type {
   AnswerGradePayload,
   CandidateOverlayRow,
   CandidateRow,
-  DigInPayload,
   EvidenceRow,
-  InvestPayload,
   NarrativeSegment,
   RoAssessmentRow,
   RoleReadPayload,
@@ -39,7 +37,8 @@ import {
   coalesceTenureRoles,
   type TenureStability,
 } from "./tenure-stability";
-import { decisionFromSentiment, type FitRead } from "./fit-read";
+import { decisionFromSentiment } from "./fit-read";
+import { answerGradePayloadsFrom, normalizeEvaluations, type EvaluationSet } from "./evaluation-shape";
 import type {
   AnswerRow,
   Candidate,
@@ -66,14 +65,7 @@ import type {
   VerdictRead,
 } from "./types";
 
-export interface CandidateEvaluations {
-  invest: InvestPayload | null;
-  dig: DigInPayload | null;
-  verification: VerificationPayload | null;
-  roleReads: RoleReadPayload[];
-  answerGrades: AnswerGradePayload[];
-  fitRead?: FitRead | null;
-}
+export type CandidateEvaluations = EvaluationSet;
 
 // One résumé experience entry as stored in applications.parsed_experience.
 export interface ParsedExperienceEntry {
@@ -222,6 +214,14 @@ export interface DecisionDerivation {
  * "looked like" an interview is being held as a backup instead.
  */
 export function deriveDecisionDetail(input: MapInput): DecisionDerivation {
+  return deriveDecisionFrom(withNormalizedEvaluations(input));
+}
+
+function withNormalizedEvaluations(input: MapInput): MapInput {
+  return { ...input, evals: normalizeEvaluations(input.evals) };
+}
+
+function deriveDecisionFrom(input: MapInput): DecisionDerivation {
   const tenure = tenureStabilityFor(input);
   const bar = interviewBarFor(input);
   const settled = (decision: Decision): DecisionDerivation => ({
@@ -486,8 +486,9 @@ function looksRefused(value: string): boolean {
  */
 export function refusedToAnswerFrom(
   application: ApplicationLite | null,
-  grades: AnswerGradePayload[],
+  rawGrades: AnswerGradePayload[],
 ): boolean {
+  const grades = answerGradePayloadsFrom(rawGrades);
   const values: string[] = [];
   const raw = application?.answers;
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -1005,8 +1006,9 @@ function experienceFrom(application: ApplicationLite | null, ro: RoAssessmentRow
   return "—";
 }
 
-export function mapCandidate(input: MapInput): Candidate {
-  const derived = deriveDecisionDetail(input);
+export function mapCandidate(rawInput: MapInput): Candidate {
+  const input = withNormalizedEvaluations(rawInput);
+  const derived = deriveDecisionFrom(input);
   const decision = derived.decision;
   const tenure = derived.tenure;
   const invest = input.evals.invest;
