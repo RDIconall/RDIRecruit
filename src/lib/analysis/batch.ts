@@ -16,7 +16,7 @@ import {
   markAnalysisProjected,
   markAnalysisObsolete,
   markAnalysisUncertain,
-  releaseAnalysisProjection,
+  quarantineAnalysisProjection,
   type CandidateAnalysisRow,
 } from "./store";
 
@@ -65,8 +65,14 @@ async function projectCompletedAnalyses(limit = MAX_BATCH_REQUESTS): Promise<num
       await markAnalysisProjected(row.id);
       projected += 1;
     } catch (error) {
-      await releaseAnalysisProjection(row.id);
-      throw error;
+      // One unprojectable result must not stall every newer analysis behind it.
+      const detail = `Projection failed: ${error instanceof Error ? error.message : String(error)}`;
+      console.error(`Failed to project candidate analysis ${row.id}`, error);
+      try {
+        await quarantineAnalysisProjection(row.id, detail);
+      } catch (quarantineError) {
+        console.error(`Failed to quarantine candidate analysis ${row.id}`, quarantineError);
+      }
     }
   }
   return projected;
